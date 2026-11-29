@@ -38,7 +38,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BURDIN_NO_MODIFY_PATH: "1"
         run: |
-          export BURDIN_VERSION=$(gh release view -R RicardoMilos7/burdin --json tagName --jq '.tagName')
+          tag=$(gh release view -R RicardoMilos7/burdin --json tagName --jq '.tagName')
+          export BURDIN_VERSION="${tag#v}"
           curl -fsSL https://raw.githubusercontent.com/RicardoMilos7/burdin/main/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
@@ -49,7 +50,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BURDIN_NO_MODIFY_PATH: "1"
         run: |
-          $env:BURDIN_VERSION = (gh release view -R RicardoMilos7/burdin --json tagName --jq '.tagName')
+          $env:BURDIN_VERSION = ((gh release view -R RicardoMilos7/burdin --json tagName --jq '.tagName') -replace '^v', '')
           irm https://raw.githubusercontent.com/RicardoMilos7/burdin/main/install.ps1 | iex
           "$env:LOCALAPPDATA\Programs\burdin\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
