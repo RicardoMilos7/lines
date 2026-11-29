@@ -150,13 +150,7 @@ fn first_line_of(text: str): str {
     text
 }
 
-fn process_path(
-    path: Path,
-    include_ignored: bool,
-    show_files: bool,
-    mut totals: Map<String, LangSummary>,
-    mut file_rows: List<FileRow>,
-) {
+fn collect_files(path: Path, include_ignored: bool, mut files: List<String>) {
     let meta = match path.metadata() {
         Result.Ok(m) => m
         Result.Err(_) => return
@@ -177,24 +171,27 @@ fn process_path(
                 continue
             }
             let child = path.join(name)
-            process_path(child, include_ignored, show_files, mut totals, mut file_rows)
+            collect_files(child, include_ignored, mut files)
         }
         return
     }
 
-    if !meta.is_file() {
-        return
+    if meta.is_file() {
+        files.push(String.from(path.as_str()))
     }
+}
 
+fn count_file(path_str: str): Option<FileRow> {
+    let path = Path.new(path_str)
     let path_spec = detect_language_from_path(path)
 
-    let content = match read_to_string(path.as_str()) {
+    let content = match read_to_string(path_str) {
         Result.Ok(c) => c
-        Result.Err(_) => return
+        Result.Err(_) => return Option.None
     }
 
     if !is_text_bytes(content.as_bytes()) {
-        return
+        return Option.None
     }
 
     let spec = match path_spec {
@@ -203,22 +200,22 @@ fn process_path(
             let first = first_line_of(content.as_str())
             match detect_by_shebang(first) {
                 Option.Some(s) => s
-                Option.None => return
+                Option.None => return Option.None
             }
         }
     }
 
     let stats = count_lines(content.as_str(), spec)
-    let lang_name = spec.name.clone()
+    Option.Some(FileRow {
+        path: String.from(path_str),
+        lang: spec.name.clone(),
+        stats: stats,
+    })
+}
 
-    if show_files {
-        file_rows.push(FileRow {
-            path: String.from(path.as_str()),
-            lang: lang_name.clone(),
-            stats: stats.clone(),
-        })
-    }
-
+fn merge_file_row(own row: FileRow, mut totals: Map<String, LangSummary>) {
+    let lang_name = row.lang
+    let stats = row.stats
     let updated = match totals.get_mut(lang_name) {
         Option.Some(summary) => {
             summary.files += 1
@@ -288,12 +285,14 @@ fn main() {
         return
     }
 
-    let mut totals: Map<String, LangSummary> = Map.new()
-    let mut file_rows: List<FileRow> = List.new()
+    let mut files: List<String> = List.new()
+    collect_files(root, opts.include_ignored, mut files)
 
-    process_path(root, opts.include_ignored, opts.show_files, mut totals, mut file_rows)
+    let file_rows = files.par_iter()
+        .filter_map(|p| count_file(p.as_str()))
+        .collect()
 
-    if totals.is_empty() {
+    if file_rows.is_empty() {
         println("No recognized source files found.")
         return
     }
@@ -311,6 +310,11 @@ fn main() {
                 row.stats.blanks,
             )
         }
+    }
+
+    let mut totals: Map<String, LangSummary> = Map.new()
+    for row in file_rows.into_iter() {
+        merge_file_row(row, mut totals)
     }
 
     let mut rows: List<LangSummary> = List.new()
