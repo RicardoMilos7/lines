@@ -17,8 +17,6 @@ A fast command-line code counter across programming languages (including [Burdin
 curl -fsSL https://raw.githubusercontent.com/RicardoMilos7/lines/main/install.sh | sh
 ```
 
-> **Note:** While this repository is private, pass a GitHub token to download releases (`GITHUB_TOKEN=... curl ...` or `gh release download -R RicardoMilos7/lines`).
-
 ### Prebuilt Binary (Windows PowerShell)
 
 ```powershell
