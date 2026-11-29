@@ -1,0 +1,221 @@
+struct LangSpec {
+    name: String,
+    line_comment: String,
+    line_comment2: String,
+    block_start: String,
+    block_end: String,
+    nested_comments: bool,
+    string_quotes: bool,
+    single_quotes: bool,
+}
+
+LangSpec {
+    fn new(
+        name: str,
+        line_comment: str,
+        line_comment2: str,
+        block_start: str,
+        block_end: str,
+        nested_comments: bool,
+        string_quotes: bool,
+        single_quotes: bool,
+    ): LangSpec {
+        LangSpec {
+            name: String.from(name),
+            line_comment: String.from(line_comment),
+            line_comment2: String.from(line_comment2),
+            block_start: String.from(block_start),
+            block_end: String.from(block_end),
+            nested_comments: nested_comments,
+            string_quotes: string_quotes,
+            single_quotes: single_quotes,
+        }
+    }
+}
+
+fn c_style(name: str, nested: bool, single_quotes: bool): LangSpec {
+    LangSpec.new(name, "//", "", "/*", "*/", nested, true, single_quotes)
+}
+
+fn hash_style(name: str, single_quotes: bool): LangSpec {
+    LangSpec.new(name, "#", "", "", "", false, true, single_quotes)
+}
+
+fn xml_style(name: str): LangSpec {
+    LangSpec.new(name, "", "", "<!--", "-->", false, true, true)
+}
+
+fn detect_by_filename(file_name: str): Option<LangSpec> {
+    match file_name {
+        "Makefile" | "makefile" | "GNUmakefile" => Option.Some(hash_style("Makefile", true))
+        "Dockerfile" => Option.Some(hash_style("Dockerfile", true))
+        "CMakeLists.txt" => Option.Some(LangSpec.new("CMake", "#", "", "#[[", "]]", false, true, true))
+        "Justfile" | "justfile" => Option.Some(hash_style("Justfile", true))
+        "Gemfile" | "Rakefile" | "Vagrantfile" => Option.Some(LangSpec.new("Ruby", "#", "", "=begin", "=end", false, true, true))
+        "BUILD" | "BUILD.bazel" | "WORKSPACE" => Option.Some(hash_style("Starlark", true))
+        "meson.build" | "meson_options.txt" => Option.Some(hash_style("Meson", true))
+        ".gitignore" | ".gitattributes" | ".editorconfig" | ".env" => Option.Some(LangSpec.new("INI / Config", "#", ";", "", "", false, true, true))
+        _ => Option.None
+    }
+}
+
+fn detect_by_extension(ext: str): Option<LangSpec> {
+    let lower = ext.to_ascii_lowercase()
+    match lower.as_str() {
+        "bd" | "burdin" => Option.Some(c_style("Burdin", true, false))
+        "rs" => Option.Some(c_style("Rust", true, false))
+        "c" | "h" => Option.Some(c_style("C", false, false))
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "ipp" => Option.Some(c_style("C++", false, false))
+        "cs" => Option.Some(c_style("C#", false, false))
+        "java" => Option.Some(c_style("Java", false, false))
+        "kt" | "kts" => Option.Some(c_style("Kotlin", true, false))
+        "swift" => Option.Some(c_style("Swift", true, false))
+        "go" => Option.Some(c_style("Go", false, false))
+        "zig" => Option.Some(LangSpec.new("Zig", "//", "", "", "", false, true, false))
+        "js" | "mjs" | "cjs" | "jsx" => Option.Some(c_style("JavaScript", false, true))
+        "ts" | "mts" | "cts" | "tsx" => Option.Some(c_style("TypeScript", false, true))
+        "py" | "pyi" | "pyw" => Option.Some(LangSpec.new("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true))
+        "rb" | "rake" | "gemspec" => Option.Some(LangSpec.new("Ruby", "#", "", "=begin", "=end", false, true, true))
+        "php" | "phtml" => Option.Some(LangSpec.new("PHP", "//", "#", "/*", "*/", false, true, true))
+        "sh" | "bash" | "zsh" | "fish" | "ksh" => Option.Some(hash_style("Shell", true))
+        "ps1" | "psm1" | "psd1" => Option.Some(LangSpec.new("PowerShell", "#", "", "<#", "#>", false, true, true))
+        "pl" | "pm" => Option.Some(LangSpec.new("Perl", "#", "", "=pod", "=cut", false, true, true))
+        "lua" => Option.Some(LangSpec.new("Lua", "--", "", "--[[", "]]", false, true, true))
+        "r" => Option.Some(hash_style("R", true))
+        "jl" => Option.Some(LangSpec.new("Julia", "#", "", "#=", "=#", true, true, false))
+        "scala" | "sc" => Option.Some(c_style("Scala", true, false))
+        "dart" => Option.Some(c_style("Dart", false, true))
+        "hs" | "lhs" => Option.Some(LangSpec.new("Haskell", "--", "", "{{-", "-}}", true, true, false))
+        "ml" | "mli" => Option.Some(LangSpec.new("OCaml", "", "", "(*", "*)", true, true, false))
+        "fs" | "fsi" | "fsx" => Option.Some(LangSpec.new("F#", "//", "", "(*", "*)", true, true, false))
+        "ex" | "exs" => Option.Some(hash_style("Elixir", true))
+        "erl" | "hrl" => Option.Some(LangSpec.new("Erlang", "%", "", "", "", false, true, true))
+        "clj" | "cljs" | "cljc" | "edn" => Option.Some(LangSpec.new("Clojure", ";", "", "", "", false, true, false))
+        "lisp" | "lsp" | "cl" | "el" | "scm" | "rkt" => Option.Some(LangSpec.new("Lisp", ";", "", "#|", "|#", true, true, false))
+        "sql" => Option.Some(LangSpec.new("SQL", "--", "#", "/*", "*/", false, true, true))
+        "html" | "htm" | "xhtml" => Option.Some(xml_style("HTML"))
+        "xml" | "svg" | "xsl" | "xslt" | "plist" => Option.Some(xml_style("XML"))
+        "css" => Option.Some(LangSpec.new("CSS", "", "", "/*", "*/", false, true, true))
+        "scss" | "sass" | "less" => Option.Some(c_style("SCSS", false, true))
+        "vue" => Option.Some(LangSpec.new("Vue", "//", "", "<!--", "-->", false, true, true))
+        "svelte" => Option.Some(LangSpec.new("Svelte", "//", "", "<!--", "-->", false, true, true))
+        "astro" => Option.Some(LangSpec.new("Astro", "//", "", "<!--", "-->", false, true, true))
+        "md" | "markdown" | "mdx" => Option.Some(LangSpec.new("Markdown", "", "", "<!--", "-->", false, false, false))
+        "json" => Option.Some(LangSpec.new("JSON", "", "", "", "", false, true, false))
+        "jsonc" | "json5" => Option.Some(c_style("JSON5", false, false))
+        "yml" | "yaml" => Option.Some(hash_style("YAML", true))
+        "toml" => Option.Some(hash_style("TOML", true))
+        "ini" | "cfg" | "conf" | "env" => Option.Some(LangSpec.new("INI / Config", "#", ";", "", "", false, true, true))
+        "mk" => Option.Some(hash_style("Makefile", true))
+        "cmake" => Option.Some(LangSpec.new("CMake", "#", "", "#[[", "]]", false, true, true))
+        "dockerfile" => Option.Some(hash_style("Dockerfile", true))
+        "just" => Option.Some(hash_style("Justfile", true))
+        "nix" => Option.Some(LangSpec.new("Nix", "#", "", "/*", "*/", false, true, false))
+        "tf" | "tfvars" | "hcl" => Option.Some(LangSpec.new("HCL", "#", "//", "/*", "*/", false, true, false))
+        "proto" => Option.Some(c_style("Protobuf", false, true))
+        "graphql" | "gql" => Option.Some(hash_style("GraphQL", false))
+        "sol" => Option.Some(c_style("Solidity", false, true))
+        "nim" | "nims" => Option.Some(LangSpec.new("Nim", "#", "", "#[", "]#", true, true, false))
+        "cr" => Option.Some(hash_style("Crystal", true))
+        "v" => Option.Some(c_style("V", true, true))
+        "d" => Option.Some(c_style("D", false, false))
+        "groovy" | "gradle" => Option.Some(c_style("Groovy", false, true))
+        "m" | "mm" => Option.Some(c_style("Objective-C", false, false))
+        "s" | "asm" => Option.Some(LangSpec.new("Assembly", ";", "#", "/*", "*/", false, true, true))
+        "f" | "f90" | "f95" | "f03" | "for" => Option.Some(LangSpec.new("Fortran", "!", "", "", "", false, true, true))
+        "cob" | "cbl" => Option.Some(LangSpec.new("COBOL", "*", "", "", "", false, true, true))
+        "tex" | "sty" | "cls" | "bib" => Option.Some(LangSpec.new("TeX", "%", "", "", "", false, false, false))
+        "rst" => Option.Some(LangSpec.new("reStructuredText", "..", "", "", "", false, false, false))
+        "txt" => Option.Some(LangSpec.new("Plain Text", "", "", "", "", false, false, false))
+        "glsl" | "vert" | "frag" | "comp" | "hlsl" | "wgsl" => Option.Some(c_style("Shader", false, false))
+        "cu" | "cuh" => Option.Some(c_style("CUDA", false, false))
+        "bzl" => Option.Some(hash_style("Starlark", true))
+        "bat" | "cmd" => Option.Some(LangSpec.new("Batch", "REM ", "::", "", "", false, true, false))
+        "diff" | "patch" => Option.Some(LangSpec.new("Diff", "", "", "", "", false, false, false))
+        "csv" | "tsv" => Option.Some(LangSpec.new("CSV", "", "", "", "", false, true, false))
+        _ => Option.None
+    }
+}
+
+fn detect_by_shebang(first_line: str): Option<LangSpec> {
+    let trimmed = first_line.trim()
+    if !trimmed.starts_with("#!") {
+        return Option.None
+    }
+    if trimmed.contains("python") {
+        return Option.Some(LangSpec.new("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true))
+    }
+    if trimmed.contains("bash") || trimmed.contains("/sh") || trimmed.contains("zsh") || trimmed.contains("fish") {
+        return Option.Some(hash_style("Shell", true))
+    }
+    if trimmed.contains("node") || trimmed.contains("deno") || trimmed.contains("bun") {
+        return Option.Some(c_style("JavaScript", false, true))
+    }
+    if trimmed.contains("ruby") {
+        return Option.Some(LangSpec.new("Ruby", "#", "", "=begin", "=end", false, true, true))
+    }
+    if trimmed.contains("perl") {
+        return Option.Some(LangSpec.new("Perl", "#", "", "=pod", "=cut", false, true, true))
+    }
+    if trimmed.contains("lua") {
+        return Option.Some(LangSpec.new("Lua", "--", "", "--[[", "]]", false, true, true))
+    }
+    if trimmed.contains("php") {
+        return Option.Some(LangSpec.new("PHP", "//", "#", "/*", "*/", false, true, true))
+    }
+    if trimmed.contains("burdin") {
+        return Option.Some(c_style("Burdin", true, false))
+    }
+    Option.None
+}
+
+fn detect_language_from_path(path: Path): Option<LangSpec> {
+    match path.file_name() {
+        Option.Some(name) => {
+            match detect_by_filename(name.as_str()) {
+                Option.Some(spec) => return Option.Some(spec)
+                Option.None => {}
+            }
+        }
+        Option.None => {}
+    }
+
+    match path.extension() {
+        Option.Some(ext) => {
+            match detect_by_extension(ext.as_str()) {
+                Option.Some(spec) => return Option.Some(spec)
+                Option.None => {}
+            }
+        }
+        Option.None => {}
+    }
+
+    Option.None
+}
+
+fn detect_language(path: Path, first_line: str): Option<LangSpec> {
+    match detect_language_from_path(path) {
+        Option.Some(spec) => Option.Some(spec)
+        Option.None => detect_by_shebang(first_line)
+    }
+}
+
+test "detect language by extension filename and shebang" {
+    let bd = detect_language(Path.unix("src/main.bd"), "").unwrap()
+    assert_eq(bd.name.as_str(), "Burdin")
+    assert(bd.nested_comments)
+
+    let rs = detect_language(Path.unix("lib.rs"), "").unwrap()
+    assert_eq(rs.name.as_str(), "Rust")
+
+    let mk = detect_language(Path.unix("Makefile"), "").unwrap()
+    assert_eq(mk.name.as_str(), "Makefile")
+
+    let py = detect_language(Path.unix("script"), "#!/usr/bin/env python3").unwrap()
+    assert_eq(py.name.as_str(), "Python")
+
+    let sh = detect_language(Path.unix("run"), "#!/bin/bash").unwrap()
+    assert_eq(sh.name.as_str(), "Shell")
+
+    assert(detect_language(Path.unix("unknown.xyz123"), "").is_none())
+}

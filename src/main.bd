@@ -1,0 +1,384 @@
+use lang.{detect_by_shebang, detect_language_from_path}
+use counter.{FileStats, count_lines}
+
+struct LangSummary {
+    name: String,
+    files: usize,
+    stats: FileStats,
+}
+
+struct FileRow {
+    path: String,
+    lang: String,
+    stats: FileStats,
+}
+
+struct Options {
+    target: String,
+    include_ignored: bool,
+    show_files: bool,
+    show_help: bool,
+}
+
+fn parse_args(args: [String]): Options {
+    let mut opts = Options {
+        target: String.from("."),
+        include_ignored: false,
+        show_files: false,
+        show_help: false,
+    }
+    let mut saw_target = false
+    let mut i: usize = 1
+    while i < args.len() {
+        let arg = args[i].as_str()
+        match arg {
+            "-h" | "--help" => opts.show_help = true
+            "-a" | "--all" | "--hidden" => opts.include_ignored = true
+            "-f" | "--files" => opts.show_files = true
+            _ => {
+                if !saw_target && !arg.starts_with("-") {
+                    opts.target = args[i].clone()
+                    saw_target = true
+                }
+            }
+        }
+        i += 1
+    }
+    opts
+}
+
+fn print_help() {
+    println("lines - Count lines of code across languages (including Burdin)")
+    println("")
+    println("Usage: lines [PATH] [OPTIONS]")
+    println("")
+    println("Options:")
+    println("  -f, --files     Show per-file line counts")
+    println("  -a, --all       Include ignored/hidden directories (target, .git, node_modules, ...)")
+    println("  -h, --help      Print this help message")
+}
+
+fn is_ignored_name(name: str): bool {
+    match name {
+        ".git" | ".hg" | ".svn" | "target" | "node_modules" | "__pycache__" | ".venv" | "venv" | "dist" | "build" | ".next" | ".cache" | "vendor" => true
+        _ => false
+    }
+}
+
+fn is_cont_byte(b: u8): bool {
+    b >= 128 && b <= 191
+}
+
+fn is_text_bytes(bytes: [u8]): bool {
+    let len = bytes.len()
+    let mut i: usize = 0
+    while i < len {
+        let b = bytes[i]
+        if b == 0 {
+            return false
+        }
+        if b <= 127 {
+            i += 1
+            continue
+        }
+        if b >= 194 && b <= 223 {
+            if i + 1 >= len || !is_cont_byte(bytes[i + 1]) {
+                return false
+            }
+            i += 2
+            continue
+        }
+        if b == 224 {
+            if i + 2 >= len || bytes[i + 1] < 160 || bytes[i + 1] > 191 || !is_cont_byte(bytes[i + 2]) {
+                return false
+            }
+            i += 3
+            continue
+        }
+        if (b >= 225 && b <= 236) || (b >= 238 && b <= 239) {
+            if i + 2 >= len || !is_cont_byte(bytes[i + 1]) || !is_cont_byte(bytes[i + 2]) {
+                return false
+            }
+            i += 3
+            continue
+        }
+        if b == 237 {
+            if i + 2 >= len || bytes[i + 1] < 128 || bytes[i + 1] > 159 || !is_cont_byte(bytes[i + 2]) {
+                return false
+            }
+            i += 3
+            continue
+        }
+        if b == 240 {
+            if i + 3 >= len || bytes[i + 1] < 144 || bytes[i + 1] > 191 || !is_cont_byte(bytes[i + 2]) || !is_cont_byte(bytes[i + 3]) {
+                return false
+            }
+            i += 4
+            continue
+        }
+        if b >= 241 && b <= 243 {
+            if i + 3 >= len || !is_cont_byte(bytes[i + 1]) || !is_cont_byte(bytes[i + 2]) || !is_cont_byte(bytes[i + 3]) {
+                return false
+            }
+            i += 4
+            continue
+        }
+        if b == 244 {
+            if i + 3 >= len || bytes[i + 1] < 128 || bytes[i + 1] > 143 || !is_cont_byte(bytes[i + 2]) || !is_cont_byte(bytes[i + 3]) {
+                return false
+            }
+            i += 4
+            continue
+        }
+        return false
+    }
+    true
+}
+
+fn first_line_of(text: str): str {
+    let bytes = text.bytes()
+    let mut i: usize = 0
+    while i < bytes.len() {
+        if bytes[i] == 10 {
+            return match text.get(0, i) {
+                Option.Some(s) => s
+                Option.None => ""
+            }
+        }
+        i += 1
+    }
+    text
+}
+
+fn process_path(
+    path: Path,
+    include_ignored: bool,
+    show_files: bool,
+    mut totals: Map<String, LangSummary>,
+    mut file_rows: List<FileRow>,
+) {
+    let meta = match path.metadata() {
+        Result.Ok(m) => m
+        Result.Err(_) => return
+    }
+
+    if meta.is_symlink() {
+        return
+    }
+
+    if meta.is_dir() {
+        let entries = match path.read_dir() {
+            Result.Ok(e) => e
+            Result.Err(_) => return
+        }
+        for entry in entries.iter() {
+            let name = entry.as_str()
+            if !include_ignored && is_ignored_name(name) {
+                continue
+            }
+            let child = path.join(name)
+            process_path(child, include_ignored, show_files, mut totals, mut file_rows)
+        }
+        return
+    }
+
+    if !meta.is_file() {
+        return
+    }
+
+    let path_spec = detect_language_from_path(path)
+
+    let content = match read_to_string(path.as_str()) {
+        Result.Ok(c) => c
+        Result.Err(_) => return
+    }
+
+    if !is_text_bytes(content.as_bytes()) {
+        return
+    }
+
+    let spec = match path_spec {
+        Option.Some(s) => s
+        Option.None => {
+            let first = first_line_of(content.as_str())
+            match detect_by_shebang(first) {
+                Option.Some(s) => s
+                Option.None => return
+            }
+        }
+    }
+
+    let stats = count_lines(content.as_str(), spec)
+    let lang_name = spec.name.clone()
+
+    if show_files {
+        file_rows.push(FileRow {
+            path: String.from(path.as_str()),
+            lang: lang_name.clone(),
+            stats: stats.clone(),
+        })
+    }
+
+    let updated = match totals.get_mut(lang_name) {
+        Option.Some(summary) => {
+            summary.files += 1
+            summary.stats.add(stats.clone())
+            true
+        }
+        Option.None => false
+    }
+    if !updated {
+        totals.insert(lang_name.clone(), LangSummary {
+            name: lang_name,
+            files: 1,
+            stats: stats,
+        })
+    }
+}
+
+fn pad_right(text: str, width: usize): String {
+    let mut out = String.from(text)
+    let len = text.char_count()
+    let mut i = len
+    while i < width {
+        out.push(' ')
+        i += 1
+    }
+    out
+}
+
+fn pad_left(text: str, width: usize): String {
+    let mut out = String.new()
+    let len = text.char_count()
+    let mut i = len
+    while i < width {
+        out.push(' ')
+        i += 1
+    }
+    out.push_str(text)
+    out
+}
+
+fn print_separator() {
+    println("-------------------------------------------------------------------------------")
+}
+
+fn print_row(name: str, files: usize, stats: FileStats) {
+    let c1 = pad_right(name, 20)
+    let c2 = pad_left(format("{}", files).as_str(), 10)
+    let c3 = pad_left(format("{}", stats.lines).as_str(), 12)
+    let c4 = pad_left(format("{}", stats.code).as_str(), 12)
+    let c5 = pad_left(format("{}", stats.comments).as_str(), 12)
+    let c6 = pad_left(format("{}", stats.blanks).as_str(), 12)
+    println(" {}{}{}{}{}{}", c1, c2, c3, c4, c5, c6)
+}
+
+fn main() {
+    let args = args()
+    let opts = parse_args(args.as_slice())
+
+    if opts.show_help {
+        print_help()
+        return
+    }
+
+    let root = Path.new(opts.target.as_str())
+    if !root.exists() {
+        eprintln("error: path does not exist: {}", opts.target)
+        return
+    }
+
+    let mut totals: Map<String, LangSummary> = Map.new()
+    let mut file_rows: List<FileRow> = List.new()
+
+    process_path(root, opts.include_ignored, opts.show_files, mut totals, mut file_rows)
+
+    if totals.is_empty() {
+        println("No recognized source files found.")
+        return
+    }
+
+    if opts.show_files {
+        println("")
+        for row in file_rows.iter() {
+            println(
+                "{} [{}] lines={} code={} comments={} blanks={}",
+                row.path,
+                row.lang,
+                row.stats.lines,
+                row.stats.code,
+                row.stats.comments,
+                row.stats.blanks,
+            )
+        }
+    }
+
+    let mut rows: List<LangSummary> = List.new()
+    for (_, summary) in totals.into_iter() {
+        rows.push(summary)
+    }
+
+    rows.sort_by(|a, b| {
+        if a.stats.code != b.stats.code {
+            return b.stats.code.cmp(a.stats.code)
+        }
+        if a.stats.lines != b.stats.lines {
+            return b.stats.lines.cmp(a.stats.lines)
+        }
+        a.name.cmp(b.name)
+    })
+
+    let mut total_files: usize = 0
+    let mut total_stats = FileStats.zero()
+
+    print_separator()
+    println(
+        " {}{}{}{}{}{}",
+        pad_right("Language", 20),
+        pad_left("Files", 10),
+        pad_left("Lines", 12),
+        pad_left("Code", 12),
+        pad_left("Comments", 12),
+        pad_left("Blanks", 12),
+    )
+    print_separator()
+
+    for row in rows.iter() {
+        print_row(row.name.as_str(), row.files, row.stats)
+        total_files += row.files
+        total_stats.add(row.stats)
+    }
+
+    print_separator()
+    print_row("Total", total_files, total_stats)
+    print_separator()
+}
+
+test "first_line_of handles multibyte utf8 and single line" {
+    assert_eq(first_line_of("# café\nnext"), "# café")
+    assert_eq(first_line_of("single line"), "single line")
+    assert_eq(first_line_of("\nsecond"), "")
+}
+
+test "is_text_bytes rejects nul and invalid utf8" {
+    assert(is_text_bytes("hello café\n".as_bytes()))
+    let mut nul: List<u8> = List.new()
+    nul.push(104)
+    nul.push(0)
+    nul.push(105)
+    assert(!is_text_bytes(nul.as_slice()))
+    let mut png_head: List<u8> = List.new()
+    png_head.push(137)
+    png_head.push(80)
+    png_head.push(78)
+    png_head.push(71)
+    png_head.push(13)
+    png_head.push(10)
+    png_head.push(26)
+    png_head.push(10)
+    assert(!is_text_bytes(png_head.as_slice()))
+    let mut bad_cont: List<u8> = List.new()
+    bad_cont.push(195)
+    bad_cont.push(40)
+    assert(!is_text_bytes(bad_cont.as_slice()))
+}

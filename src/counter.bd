@@ -1,0 +1,188 @@
+use lang.LangSpec
+
+struct FileStats {
+    lines: usize,
+    code: usize,
+    comments: usize,
+    blanks: usize,
+}
+
+FileStats {
+    fn zero(): FileStats {
+        FileStats {
+            lines: 0,
+            code: 0,
+            comments: 0,
+            blanks: 0,
+        }
+    }
+
+    fn clone(self): FileStats {
+        FileStats {
+            lines: self.lines,
+            code: self.code,
+            comments: self.comments,
+            blanks: self.blanks,
+        }
+    }
+
+    fn add(mut self, other: FileStats) {
+        self.lines += other.lines
+        self.code += other.code
+        self.comments += other.comments
+        self.blanks += other.blanks
+    }
+}
+
+fn bytes_match(haystack: [u8], pos: usize, needle: [u8]): bool {
+    if needle.len() == 0 {
+        return false
+    }
+    if pos + needle.len() > haystack.len() {
+        return false
+    }
+    let mut k: usize = 0
+    while k < needle.len() {
+        if haystack[pos + k] != needle[k] {
+            return false
+        }
+        k += 1
+    }
+    true
+}
+
+fn count_lines(content: str, spec: LangSpec): FileStats {
+    let mut stats = FileStats.zero()
+    let mut block_depth: usize = 0
+
+    let lc1 = spec.line_comment.as_bytes()
+    let lc2 = spec.line_comment2.as_bytes()
+    let b_start = spec.block_start.as_bytes()
+    let b_end = spec.block_end.as_bytes()
+
+    for line in content.lines() {
+        stats.lines += 1
+        if line.trim().is_empty() {
+            stats.blanks += 1
+            continue
+        }
+
+        let bytes = line.bytes()
+        let mut i: usize = 0
+        let mut has_code = false
+        let mut in_double = false
+        let mut in_single = false
+
+        while i < bytes.len() {
+            if block_depth > 0 {
+                if bytes_match(bytes, i, b_end) {
+                    block_depth -= 1
+                    i += b_end.len()
+                    continue
+                }
+                if spec.nested_comments && bytes_match(bytes, i, b_start) {
+                    block_depth += 1
+                    i += b_start.len()
+                    continue
+                }
+                i += 1
+                continue
+            }
+
+            if in_double {
+                if bytes[i] == 92 {
+                    i += 2
+                } else if bytes[i] == 34 {
+                    in_double = false
+                    i += 1
+                } else {
+                    i += 1
+                }
+                continue
+            }
+
+            if in_single {
+                if bytes[i] == 92 {
+                    i += 2
+                } else if bytes[i] == 39 {
+                    in_single = false
+                    i += 1
+                } else {
+                    i += 1
+                }
+                continue
+            }
+
+            let b = bytes[i]
+            if b == 32 || b == 9 || b == 13 {
+                i += 1
+                continue
+            }
+
+            if bytes_match(bytes, i, lc1) || bytes_match(bytes, i, lc2) {
+                break
+            }
+
+            if bytes_match(bytes, i, b_start) {
+                block_depth += 1
+                i += b_start.len()
+                continue
+            }
+
+            if spec.string_quotes && b == 34 {
+                has_code = true
+                in_double = true
+                i += 1
+                continue
+            }
+
+            if spec.single_quotes && b == 39 {
+                has_code = true
+                in_single = true
+                i += 1
+                continue
+            }
+
+            has_code = true
+            i += 1
+        }
+
+        if has_code {
+            stats.code += 1
+        } else {
+            stats.comments += 1
+        }
+    }
+
+    stats
+}
+
+test "count burdin code comments blanks and nested block comments" {
+    let spec = LangSpec.new("Burdin", "//", "", "/*", "*/", true, true, false)
+    let src = "// header comment\n\nfn main() {{\n    let s = \"http://example.com\" // inline\n    /* outer\n       /* inner */\n       still comment\n    */\n    let x = 1\n}}\n"
+    let s = count_lines(src, spec)
+    assert_eq(s.lines, 10)
+    assert_eq(s.blanks, 1)
+    assert_eq(s.comments, 5)
+    assert_eq(s.code, 4)
+}
+
+test "count python comments and docstrings" {
+    let spec = LangSpec.new("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true)
+    let src = "# comment\n\"\"\"\ndocstring line\n\nend\n\"\"\"\nx = 1  # trailing\n"
+    let s = count_lines(src, spec)
+    assert_eq(s.lines, 7)
+    assert_eq(s.blanks, 1)
+    assert_eq(s.comments, 5)
+    assert_eq(s.code, 1)
+}
+
+test "count html block comments and code" {
+    let spec = LangSpec.new("HTML", "", "", "<!--", "-->", false, true, true)
+    let src = "<!-- comment -->\n<div>hello</div>\n<!-- multi\nline --> <span>hi</span>\n"
+    let s = count_lines(src, spec)
+    assert_eq(s.lines, 4)
+    assert_eq(s.blanks, 0)
+    assert_eq(s.comments, 2)
+    assert_eq(s.code, 2)
+}
