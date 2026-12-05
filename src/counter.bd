@@ -161,28 +161,28 @@ test "count burdin code comments blanks and nested block comments" {
     let spec = LangSpec.new("Burdin", "//", "", "/*", "*/", true, true, false)
     let src = "// header comment\n\nfn main() {{\n    let s = \"http://example.com\" // inline\n    /* outer\n       /* inner */\n       still comment\n    */\n    let x = 1\n}}\n"
     let s = count_lines(src, spec)
-    assert_eq(s.lines, 10)
-    assert_eq(s.blanks, 1)
-    assert_eq(s.comments, 5)
-    assert_eq(s.code, 4)
+    assert_eq(s.lines, 10)?
+    assert_eq(s.blanks, 1)?
+    assert_eq(s.comments, 5)?
+    assert_eq(s.code, 4)?
 }
 
 test "count python comments and docstrings" {
     let spec = LangSpec.new("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true)
     let src = "# comment\n\"\"\"\ndocstring line\n\nend\n\"\"\"\nx = 1  # trailing\n"
     let s = count_lines(src, spec)
-    assert_eq(s.lines, 7)
-    assert_eq(s.blanks, 1)
-    assert_eq(s.comments, 5)
-    assert_eq(s.code, 1)
+    assert_eq(s.lines, 7)?
+    assert_eq(s.blanks, 1)?
+    assert_eq(s.comments, 5)?
+    assert_eq(s.code, 1)?
 }
 
 test "count html block comments and code" {
     let spec = LangSpec.new("HTML", "", "", "<!--", "-->", false, true, true)
     let src = "<!-- comment -->\n<div>hello</div>\n<!-- multi\nline --> <span>hi</span>\n"
     let s = count_lines(src, spec)
-    assert_eq(s.lines, 4)
-    assert_eq(s.blanks, 0)
-    assert_eq(s.comments, 2)
-    assert_eq(s.code, 2)
+    assert_eq(s.lines, 4)?
+    assert_eq(s.blanks, 0)?
+    assert_eq(s.comments, 2)?
+    assert_eq(s.code, 2)?
 }

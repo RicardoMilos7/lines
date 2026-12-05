@@ -202,20 +202,20 @@ fn detect_language(path: Path, first_line: str): Option<LangSpec> {
 
 test "detect language by extension filename and shebang" {
     let bd = detect_language(Path.unix("src/main.bd"), "").unwrap()
-    assert_eq(bd.name.as_str(), "Burdin")
-    assert(bd.nested_comments)
+    assert_eq(bd.name.as_str(), "Burdin")?
+    assert(bd.nested_comments)?
 
     let rs = detect_language(Path.unix("lib.rs"), "").unwrap()
-    assert_eq(rs.name.as_str(), "Rust")
+    assert_eq(rs.name.as_str(), "Rust")?
 
     let mk = detect_language(Path.unix("Makefile"), "").unwrap()
-    assert_eq(mk.name.as_str(), "Makefile")
+    assert_eq(mk.name.as_str(), "Makefile")?
 
     let py = detect_language(Path.unix("script"), "#!/usr/bin/env python3").unwrap()
-    assert_eq(py.name.as_str(), "Python")
+    assert_eq(py.name.as_str(), "Python")?
 
     let sh = detect_language(Path.unix("run"), "#!/bin/bash").unwrap()
-    assert_eq(sh.name.as_str(), "Shell")
+    assert_eq(sh.name.as_str(), "Shell")?
 
-    assert(detect_language(Path.unix("unknown.xyz123"), "").is_none())
+    assert(detect_language(Path.unix("unknown.xyz123"), "").is_none())?
 }

@@ -359,18 +359,18 @@ fn main() {
 }
 
 test "first_line_of handles multibyte utf8 and single line" {
-    assert_eq(first_line_of("# café\nnext"), "# café")
-    assert_eq(first_line_of("single line"), "single line")
-    assert_eq(first_line_of("\nsecond"), "")
+    assert_eq(first_line_of("# café\nnext"), "# café")?
+    assert_eq(first_line_of("single line"), "single line")?
+    assert_eq(first_line_of("\nsecond"), "")?
 }
 
 test "is_text_bytes rejects nul and invalid utf8" {
-    assert(is_text_bytes("hello café\n".as_bytes()))
+    assert(is_text_bytes("hello café\n".as_bytes()))?
     let mut nul: List<u8> = List.new()
     nul.push(104)
     nul.push(0)
     nul.push(105)
-    assert(!is_text_bytes(nul.as_slice()))
+    assert(!is_text_bytes(nul.as_slice()))?
     let mut png_head: List<u8> = List.new()
     png_head.push(137)
     png_head.push(80)
@@ -380,9 +380,9 @@ test "is_text_bytes rejects nul and invalid utf8" {
     png_head.push(10)
     png_head.push(26)
     png_head.push(10)
-    assert(!is_text_bytes(png_head.as_slice()))
+    assert(!is_text_bytes(png_head.as_slice()))?
     let mut bad_cont: List<u8> = List.new()
     bad_cont.push(195)
     bad_cont.push(40)
-    assert(!is_text_bytes(bad_cont.as_slice()))
+    assert(!is_text_bytes(bad_cont.as_slice()))?
 }
