@@ -1,5 +1,5 @@
-use lang.{detect_by_shebang, detect_language_from_path}
 use counter.{FileStats, count_lines}
+use lang.{detect_by_shebang, detect_language_from_path}
 
 struct LangSummary {
     name: String,
@@ -32,9 +32,9 @@ fn parse_args(args: [String]): Options {
     while i < args.len() {
         let arg = args[i].as_str()
         match arg {
-            "-h" | "--help" => opts.show_help = true
-            "-a" | "--all" | "--hidden" => opts.include_ignored = true
-            "-f" | "--files" => opts.show_files = true
+            "-h" | "--help" => opts.show_help = true,
+            "-a" | "--all" | "--hidden" => opts.include_ignored = true,
+            "-f" | "--files" => opts.show_files = true,
             _ => {
                 if !saw_target && !arg.starts_with("-") {
                     opts.target = args[i].clone()
@@ -60,8 +60,20 @@ fn print_help() {
 
 fn is_ignored_name(name: str): bool {
     match name {
-        ".git" | ".hg" | ".svn" | "target" | "node_modules" | "__pycache__" | ".venv" | "venv" | "dist" | "build" | ".next" | ".cache" | "vendor" => true
-        _ => false
+        ".git"
+            | ".hg"
+            | ".svn"
+            | "target"
+            | "node_modules"
+            | "__pycache__"
+            | ".venv"
+            | "venv"
+            | "dist"
+            | "build"
+            | ".next"
+            | ".cache"
+            | "vendor" => true,
+        _ => false,
     }
 }
 
@@ -110,21 +122,32 @@ fn is_text_bytes(bytes: [u8]): bool {
             continue
         }
         if b == 240 {
-            if i + 3 >= len || bytes[i + 1] < 144 || bytes[i + 1] > 191 || !is_cont_byte(bytes[i + 2]) || !is_cont_byte(bytes[i + 3]) {
+            if i + 3 >= len
+                || bytes[i + 1] < 144
+                || bytes[i + 1] > 191
+                || !is_cont_byte(bytes[i + 2])
+                || !is_cont_byte(bytes[i + 3]) {
                 return false
             }
             i += 4
             continue
         }
         if b >= 241 && b <= 243 {
-            if i + 3 >= len || !is_cont_byte(bytes[i + 1]) || !is_cont_byte(bytes[i + 2]) || !is_cont_byte(bytes[i + 3]) {
+            if i + 3 >= len
+                || !is_cont_byte(bytes[i + 1])
+                || !is_cont_byte(bytes[i + 2])
+                || !is_cont_byte(bytes[i + 3]) {
                 return false
             }
             i += 4
             continue
         }
         if b == 244 {
-            if i + 3 >= len || bytes[i + 1] < 128 || bytes[i + 1] > 143 || !is_cont_byte(bytes[i + 2]) || !is_cont_byte(bytes[i + 3]) {
+            if i + 3 >= len
+                || bytes[i + 1] < 128
+                || bytes[i + 1] > 143
+                || !is_cont_byte(bytes[i + 2])
+                || !is_cont_byte(bytes[i + 3]) {
                 return false
             }
             i += 4
@@ -141,8 +164,8 @@ fn first_line_of(text: str): str {
     while i < bytes.len() {
         if bytes[i] == 10 {
             return match text.get(0, i) {
-                Option.Some(s) => s
-                Option.None => ""
+                Option.Some(s) => s,
+                Option.None => "",
             }
         }
         i += 1
@@ -150,10 +173,10 @@ fn first_line_of(text: str): str {
     text
 }
 
-fn collect_files(path: Path, include_ignored: bool, mut files: List<String>) {
+fn collect_files(path: Path, include_ignored: bool, files: &mut List<String>) {
     let meta = match path.metadata() {
-        Result.Ok(m) => m
-        Result.Err(_) => return
+        Result.Ok(m) => m,
+        Result.Err(_) => return,
     }
 
     if meta.is_symlink() {
@@ -162,8 +185,8 @@ fn collect_files(path: Path, include_ignored: bool, mut files: List<String>) {
 
     if meta.is_dir() {
         let entries = match path.read_dir() {
-            Result.Ok(e) => e
-            Result.Err(_) => return
+            Result.Ok(e) => e,
+            Result.Err(_) => return,
         }
         for entry in entries.iter() {
             let name = entry.as_str()
@@ -171,7 +194,7 @@ fn collect_files(path: Path, include_ignored: bool, mut files: List<String>) {
                 continue
             }
             let child = path.join(name)
-            collect_files(child, include_ignored, mut files)
+            collect_files(child, include_ignored, &mut *files)
         }
         return
     }
@@ -186,8 +209,8 @@ fn count_file(path_str: str): Option<FileRow> {
     let path_spec = detect_language_from_path(path)
 
     let content = match read_to_string(path_str) {
-        Result.Ok(c) => c
-        Result.Err(_) => return Option.None
+        Result.Ok(c) => c,
+        Result.Err(_) => return Option.None,
     }
 
     if !is_text_bytes(content.as_bytes()) {
@@ -195,40 +218,41 @@ fn count_file(path_str: str): Option<FileRow> {
     }
 
     let spec = match path_spec {
-        Option.Some(s) => s
+        Option.Some(s) => s,
         Option.None => {
             let first = first_line_of(content.as_str())
             match detect_by_shebang(first) {
-                Option.Some(s) => s
-                Option.None => return Option.None
+                Option.Some(s) => s,
+                Option.None => return Option.None,
             }
         }
     }
 
+    let lang = spec.name.clone()
     let stats = count_lines(content.as_str(), spec)
     Option.Some(FileRow {
         path: String.from(path_str),
-        lang: spec.name.clone(),
+        lang: lang,
         stats: stats,
     })
 }
 
-fn merge_file_row(own row: FileRow, mut totals: Map<String, LangSummary>) {
+fn merge_file_row(row: FileRow, totals: &mut Map<String, LangSummary>) {
     let lang_name = row.lang
     let stats = row.stats
-    let updated = match totals.get_mut(lang_name) {
+    let updated = match totals.get_mut(&lang_name) {
         Option.Some(summary) => {
             summary.files += 1
             summary.stats.add(stats.clone())
             true
         }
-        Option.None => false
+        Option.None => false,
     }
     if !updated {
         totals.insert(lang_name.clone(), LangSummary {
             name: lang_name,
             files: 1,
-            stats: stats,
+            stats: stats.clone(),
         })
     }
 }
@@ -286,11 +310,9 @@ fn main() {
     }
 
     let mut files: List<String> = List.new()
-    collect_files(root, opts.include_ignored, mut files)
+    collect_files(root, opts.include_ignored, &mut files)
 
-    let file_rows = files.par_iter()
-        .filter_map(|p| count_file(p.as_str()))
-        .collect()
+    let file_rows = files.par_iter().filter_map(|p| count_file(p.as_str())).collect()
 
     if file_rows.is_empty() {
         println("No recognized source files found.")
@@ -314,7 +336,7 @@ fn main() {
 
     let mut totals: Map<String, LangSummary> = Map.new()
     for row in file_rows.into_iter() {
-        merge_file_row(row, mut totals)
+        merge_file_row(row, &mut totals)
     }
 
     let mut rows: List<LangSummary> = List.new()
@@ -324,12 +346,12 @@ fn main() {
 
     rows.sort_by(|a, b| {
         if a.stats.code != b.stats.code {
-            return b.stats.code.cmp(a.stats.code)
+            return b.stats.code.cmp(&a.stats.code)
         }
         if a.stats.lines != b.stats.lines {
-            return b.stats.lines.cmp(a.stats.lines)
+            return b.stats.lines.cmp(&a.stats.lines)
         }
-        a.name.cmp(b.name)
+        a.name.cmp(&b.name)
     })
 
     let mut total_files: usize = 0
@@ -348,9 +370,9 @@ fn main() {
     print_separator()
 
     for row in rows.iter() {
-        print_row(row.name.as_str(), row.files, row.stats)
+        print_row(row.name.as_str(), row.files, row.stats.clone())
         total_files += row.files
-        total_stats.add(row.stats)
+        total_stats.add(row.stats.clone())
     }
 
     print_separator()
