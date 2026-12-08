@@ -1,35 +1,70 @@
 use args.{Args, split_args}
 use args.derives.{Arg, Command, Positional}
-use counter.{FileStats, count_lines}
-use ignore.{IgnoreRule, add_ignore_file, clone_rules, is_ignored, repo_ignore_rules}
+use counter.{count_lines}
+use ignore.{IgnoreRule, add_ignore_file, clone_rules, is_ignored, parse_ignore_file, repo_ignore_rules}
 use lang.{LangSpec, detect_by_shebang, detect_language_from_path}
+use report.{FileRow, Format, SortKey, View, build_report, parse_format, parse_sort_key, render, text_of}
+use std.io
+use std.process
 
 /// How many leading bytes are read to decide whether an extensionless file is a script.
 priv const SHEBANG_PROBE_BYTES: usize = 256
 
-/// A directory waiting to be listed. `rel` is its path from the scan root (`""` for the root). `rules` are the ignore
-/// rules inherited from its ancestors; the directory's own ignore files are added when it is listed.
+/// The version printed by `--version`. Keep it equal to `version` in `burdin.toml`: Burdin has no way to embed the
+/// manifest at compile time, and tests run outside the package directory, so nothing checks it automatically.
+const VERSION: str = "0.1.0"
+
+/// A directory waiting to be listed. `path` is how it is reached (through a symlink when following), `rel` its path
+/// from the repository root (`""` for the root) and `sub` its path from the scan target. `rules` are the ignore
+/// rules inherited from its ancestors. `depth` counts the directories below the target. `canon` is its canonical
+/// path, set only when following symlinks, and is used to detect cycles.
 struct DirJob {
     path: String,
     rel: String,
+    sub: String,
+    depth: usize,
+    canon: String,
     rules: List<IgnoreRule>,
 }
 
-struct LangSummary {
-    name: String,
-    files: usize,
-    stats: FileStats,
+/// A regular file found by a directory listing, with its canonical path when following symlinks.
+struct FoundFile {
+    path: String,
+    canon: String,
 }
 
-struct FileRow {
-    path: String,
-    lang: String,
-    stats: FileStats,
+/// How the directory walk behaves.
+struct WalkConfig {
+    include_ignored: bool,
+    follow: bool,
+    /// Deepest directory level to list, counting the target's files as level 1. 0 means no limit.
+    max_depth: usize,
+    /// Gitignore-style patterns from `--exclude`, matched against paths below the scan target.
+    excludes: List<IgnoreRule>,
+}
+
+/// Which files are counted. Empty lists mean no restriction. Language names and extensions are lowercase.
+struct Filter {
+    langs: List<String>,
+    include_ext: List<String>,
+    exclude_ext: List<String>,
+}
+
+/// Everything `main` needs once the command line has been checked.
+struct Options {
+    format: Format,
+    key: SortKey,
+    reverse: bool,
+    top: usize,
+    show_files: bool,
+    view: View,
+    walk: WalkConfig,
+    filter: Filter,
 }
 
 #[Command(name: "lines", about: "Count lines of code across languages (including Burdin)")]
 struct Cli: Deserialize, Args {
-    #[Arg(short: 'f', long: "files", help: "Show per-file line counts")]
+    #[Arg(short: 'f', long: "files", help: "Show per-file line counts, grouped under each language")]
     show_files: bool
     #[Arg(short: 'a', long: "all", help: "Include ignored files and directories (.gitignore rules, target, .git, node_modules, ...)")]
     include_ignored: bool
@@ -37,6 +72,48 @@ struct Cli: Deserialize, Args {
     show_docs: bool
     #[Arg(long: "hidden", hidden: true)]
     hidden: bool
+    #[Arg(long: "format", help: "Output format: table, json, csv, markdown or compact (default table)")]
+    format: Option<String>
+    #[Arg(long: "json", help: "Shorthand for --format json")]
+    json: bool
+    #[Arg(long: "csv", help: "Shorthand for --format csv")]
+    csv: bool
+    #[Arg(long: "md", help: "Shorthand for --format markdown")]
+    md: bool
+    #[Arg(short: 's', long: "sort", help: "Sort by code, lines, comments, blanks, files or name (default code)")]
+    sort: Option<String>
+    #[Arg(short: 'r', long: "reverse", help: "Reverse the sort order")]
+    reverse: bool
+    #[Arg(long: "top", help: "Show only the top N languages (and, with -f, the top N files per language)")]
+    top: Option<String>
+    #[Arg(long: "no-total", help: "Hide the total row")]
+    no_total: bool
+    #[Arg(short: 'q', long: "quiet", help: "Print only the rows: no header, rules or total")]
+    quiet: bool
+    #[Arg(long: "percent", help: "Show each language's share of the total code lines")]
+    percent: bool
+    #[Arg(long: "bytes", help: "Show the total size of each language's files")]
+    bytes: bool
+    #[Arg(long: "size", hidden: true)]
+    size: bool
+    #[Arg(long: "no-color", help: "Do not color the table (color is off when stdout is not a terminal or NO_COLOR is set)")]
+    no_color: bool
+    #[Arg(short: 'l', long: "lang", help: "Count only these languages, comma-separated or repeated (e.g. rust,burdin)")]
+    lang: List<String>
+    #[Arg(short: 'e', long: "exclude", help: "Skip files and directories matching a gitignore-style pattern (repeatable)")]
+    exclude: List<String>
+    #[Arg(long: "include-ext", help: "Count only files with these extensions, comma-separated or repeated")]
+    include_ext: List<String>
+    #[Arg(long: "exclude-ext", help: "Skip files with these extensions, comma-separated or repeated")]
+    exclude_ext: List<String>
+    #[Arg(long: "max-depth", help: "List at most N directory levels below each target")]
+    max_depth: Option<String>
+    #[Arg(short: 'L', long: "follow", help: "Follow symbolic links (cycles are detected)")]
+    follow: bool
+    #[Arg(long: "stdin", help: "Also read paths to count from stdin, one per line")]
+    read_stdin: bool
+    #[Arg(short: 'V', long: "version", help: "Print the version and exit")]
+    version: bool
     #[Positional]
     targets: List<String>
 }
@@ -142,13 +219,28 @@ fn detect_from_shebang_file(path_str: str): Option<LangSpec> {
     spec_from_first_line(head.as_slice())
 }
 
-/// Lists one directory. Returns its regular files as full paths and its subdirectories as jobs. Symlinks are
+/// For `--follow`: the canonical path of `path`, and whether it resolves to a directory or a regular file. `None`
+/// for a broken link or a path that cannot be inspected.
+fn resolve_entry(path: str): Option<(String, bool, bool)> {
+    let canon = match fs.canonicalize(path) {
+        Result.Ok(c) => c,
+        Result.Err(_) => return Option.None,
+    }
+    let meta = match Path.new(canon.as_str()).metadata() {
+        Result.Ok(m) => m,
+        Result.Err(_) => return Option.None,
+    }
+    Option.Some((canon, meta.is_dir(), meta.is_file()))
+}
+
+/// Lists one directory. Returns its regular files and its subdirectories as jobs. Without `--follow`, symlinks are
 /// skipped, and the entry kind comes from the directory listing, so no `metadata` call is needed per entry.
 ///
 /// Unless `include_ignored` is set, the directory's `.gitignore`, `.ignore` and `.linesignore` rules are added to
-/// its inherited rules, and entries they exclude are skipped (along with their whole subtree).
-fn scan_dir(job: &DirJob, include_ignored: bool): (List<String>, List<DirJob>) {
-    let mut files: List<String> = List.new()
+/// its inherited rules, and entries they exclude are skipped (along with their whole subtree). `--exclude` patterns
+/// are applied the same way, whatever `include_ignored` says.
+fn scan_dir(job: &DirJob, cfg: &WalkConfig): (List<FoundFile>, List<DirJob>) {
+    let mut files: List<FoundFile> = List.new()
     let mut dirs: List<DirJob> = List.new()
     let mut entries = match read_dir_entries(job.path.as_str()) {
         Result.Ok(e) => e,
@@ -156,7 +248,7 @@ fn scan_dir(job: &DirJob, include_ignored: bool): (List<String>, List<DirJob>) {
     }
 
     let mut rules: List<IgnoreRule> = List.new()
-    if !include_ignored {
+    if !cfg.include_ignored {
         rules = clone_rules(&job.rules)
         add_ignore_file(&mut rules, format("{}/.gitignore", job.path).as_str(), job.rel.as_str())
         add_ignore_file(&mut rules, format("{}/.ignore", job.path).as_str(), job.rel.as_str())
@@ -168,11 +260,26 @@ fn scan_dir(job: &DirJob, include_ignored: bool): (List<String>, List<DirJob>) {
             Option.Some(Result.Ok(e)) => e,
             _ => break,
         }
-        if !include_ignored && is_ignored_name(entry.name.as_str()) {
+        if !cfg.include_ignored && is_ignored_name(entry.name.as_str()) {
             continue
         }
-        let is_dir = entry.is_dir()
-        if !is_dir && !entry.is_file() {
+        let mut is_dir = entry.is_dir()
+        let mut is_file = entry.is_file()
+        let mut canon = String.new()
+        if cfg.follow {
+            match resolve_entry(entry.path.as_str()) {
+                Option.Some((c, d, f)) => {
+                    canon = c
+                    is_dir = d
+                    is_file = f
+                }
+                Option.None => {
+                    is_dir = false
+                    is_file = false
+                }
+            }
+        }
+        if !is_dir && !is_file {
             continue
         }
         let rel = if job.rel.is_empty() {
@@ -180,17 +287,35 @@ fn scan_dir(job: &DirJob, include_ignored: bool): (List<String>, List<DirJob>) {
         } else {
             format("{}/{}", job.rel, entry.name)
         }
-        if !include_ignored && is_ignored(&rules, rel.as_str(), entry.name.as_str(), is_dir) {
+        let sub = if job.sub.is_empty() {
+            String.from(entry.name.as_str())
+        } else {
+            format("{}/{}", job.sub, entry.name)
+        }
+        if !cfg.include_ignored && is_ignored(&rules, rel.as_str(), entry.name.as_str(), is_dir) {
+            continue
+        }
+        if !cfg.excludes.is_empty() && is_ignored(&cfg.excludes, sub.as_str(), entry.name.as_str(), is_dir) {
             continue
         }
         if is_dir {
+            // A directory at level `depth + 2` or deeper is not listed, so only directories above the limit are queued.
+            if cfg.max_depth > 0 && job.depth + 1 >= cfg.max_depth {
+                continue
+            }
             dirs.push(DirJob {
                 path: entry.path,
                 rel: rel,
+                sub: sub,
+                depth: job.depth + 1,
+                canon: canon,
                 rules: clone_rules(&rules),
             })
         } else {
-            files.push(entry.path)
+            files.push(FoundFile {
+                path: entry.path,
+                canon: canon,
+            })
         }
     }
     (files, dirs)
@@ -198,40 +323,75 @@ fn scan_dir(job: &DirJob, include_ignored: bool): (List<String>, List<DirJob>) {
 
 /// Collects every regular file under `target`, sorted by path. Directories are walked level by level: all
 /// directories of one level are listed in parallel, and their subdirectories form the next level.
-fn collect_files(target: str, include_ignored: bool): List<String> {
+fn collect_files(target: str, cfg: &WalkConfig): List<String> {
     let mut files: List<String> = List.new()
     let root = Path.new(target)
-    let meta = match root.metadata() {
-        Result.Ok(m) => m,
-        Result.Err(_) => return files,
+
+    let mut root_canon = String.new()
+    let (is_dir, is_file) = if cfg.follow {
+        match resolve_entry(target) {
+            Option.Some((c, d, f)) => {
+                root_canon = c
+                (d, f)
+            }
+            Option.None => return files,
+        }
+    } else {
+        let meta = match root.metadata() {
+            Result.Ok(m) => m,
+            Result.Err(_) => return files,
+        }
+        if meta.is_symlink() {
+            return files
+        }
+        (meta.is_dir(), meta.is_file())
     }
 
-    if meta.is_symlink() {
+    if is_file {
+        files.push(String.from(target))
         return files
     }
-
-    if meta.is_file() {
-        files.push(String.from(target))
+    if !is_dir {
         return files
     }
 
     // Inside a git repository, the ignore rules of the enclosing directories and the target's path from the root
     // come first, so anchored patterns in those files match the same paths the walk sees.
-    let (inherited, target_rel) = repo_ignore_rules(target, include_ignored)
+    let (inherited, target_rel) = repo_ignore_rules(target, cfg.include_ignored)
+    // Canonical paths already listed, so a symlink back into the tree is not walked (or counted) twice.
+    let mut seen: Set<String> = Set.new()
+    if cfg.follow {
+        seen.insert(root_canon.clone())
+    }
     let mut frontier: List<DirJob> = List.new()
     frontier.push(DirJob {
         path: String.from(target),
         rel: target_rel,
+        sub: String.new(),
+        depth: 0,
+        canon: root_canon,
         rules: inherited,
     })
     while !frontier.is_empty() {
-        let scanned = frontier.par_iter().map(|job| scan_dir(job, include_ignored)).collect()
+        let scanned = frontier.par_iter().map(|job| scan_dir(job, cfg)).collect()
         let mut next: List<DirJob> = List.new()
-        for (dir_files, sub_dirs) in scanned.into_iter() {
-            for file in dir_files.into_iter() {
-                files.push(file)
+        for (found, sub_dirs) in scanned.into_iter() {
+            for file in found.into_iter() {
+                if cfg.follow {
+                    if seen.contains(&file.canon) {
+                        continue
+                    }
+                    seen.insert(file.canon.clone())
+                }
+                files.push(file.path)
             }
             for sub in sub_dirs.into_iter() {
+                if cfg.follow {
+                    if seen.contains(&sub.canon) {
+                        continue
+                    }
+                    seen.insert(sub.canon.clone())
+                }
                 next.push(sub)
             }
         }
@@ -242,13 +402,44 @@ fn collect_files(target: str, include_ignored: bool): List<String> {
     files
 }
 
-fn count_file(path_str: String): Option<FileRow> {
+/// Whether `values` contains `s`.
+fn contains_str(values: &List<String>, s: str): bool {
+    for v in values.iter() {
+        if v.as_str() == s {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether the file's extension passes `--include-ext` and `--exclude-ext`. A file without an extension only passes
+/// when `--include-ext` is not given.
+fn ext_allowed(path: str, filter: &Filter): bool {
+    let ext = match Path.new(path).extension() {
+        Option.Some(e) => e.as_str().to_ascii_lowercase(),
+        Option.None => String.new(),
+    }
+    if !filter.include_ext.is_empty() && !contains_str(&filter.include_ext, ext.as_str()) {
+        return false
+    }
+    !contains_str(&filter.exclude_ext, ext.as_str())
+}
+
+/// Counts one file. Returns `None` when the file is filtered out, is not a recognized language, or is binary.
+fn count_file(path_str: String, filter: &Filter): Option<FileRow> {
+    if !ext_allowed(path_str.as_str(), filter) {
+        return Option.None
+    }
     let spec = match detect_language_from_path(Path.new(path_str.as_str())) {
         Option.Some(s) => s,
         Option.None => match detect_from_shebang_file(path_str.as_str()) {
             Option.Some(s) => s,
             Option.None => return Option.None,
         },
+    }
+
+    if !filter.langs.is_empty() && !contains_str(&filter.langs, spec.name.as_str().to_ascii_lowercase().as_str()) {
+        return Option.None
     }
 
     let content = match read(path_str.as_str()) {
@@ -265,161 +456,259 @@ fn count_file(path_str: String): Option<FileRow> {
         path: path_str,
         lang: spec.name,
         stats: stats,
+        bytes: content.len(),
     })
 }
 
-fn merge_file_row(row: FileRow, totals: &mut Map<String, LangSummary>) {
-    let updated = match totals.get_mut(&row.lang) {
-        Option.Some(summary) => {
-            summary.files += 1
-            summary.stats.add(row.stats.clone())
-            true
+/// The entries of a comma-separated option, with blanks dropped. Each entry is trimmed and lowercased; with
+/// `strip_dot`, leading dots are removed too (so `.rs` and `rs` match alike).
+fn split_list(values: &List<String>, strip_dot: bool): List<String> {
+    let mut out: List<String> = List.new()
+    for value in values.iter() {
+        let s = value.as_str()
+        for part in s.split(",") {
+            let t = part.trim()
+            if t.is_empty() {
+                continue
+            }
+            let lower = t.to_ascii_lowercase()
+            if !strip_dot {
+                out.push(lower)
+                continue
+            }
+            let bytes = lower.as_str().as_bytes()
+            let mut k: usize = 0
+            while k < bytes.len() && bytes[k] == 46 {
+                k += 1
+            }
+            if k < bytes.len() {
+                let mut rest: List<u8> = List.new()
+                let mut j = k
+                while j < bytes.len() {
+                    rest.push(bytes[j])
+                    j += 1
+                }
+                out.push(text_of(rest))
+            }
         }
+    }
+    out
+}
+
+/// Paths read from stdin, one per line. Blank lines are skipped and surrounding whitespace is removed.
+fn stdin_paths(): List<String> {
+    let mut paths: List<String> = List.new()
+    let text = match io.stdin().read_to_string() {
+        Result.Ok(s) => s,
+        Result.Err(_) => return paths,
+    }
+    let s = text.as_str()
+    for line in s.split("\n") {
+        let t = line.trim()
+        if !t.is_empty() {
+            paths.push(String.from(t))
+        }
+    }
+    paths
+}
+
+/// Whether the environment variable is set to a non-empty value.
+fn env_set(name: str): bool {
+    match env.get(name) {
+        Option.Some(v) => !v.is_empty(),
         Option.None => false,
     }
-    if !updated {
-        totals.insert(row.lang.clone(), LangSummary {
-            name: row.lang,
-            files: 1,
-            stats: row.stats,
-        })
+}
+
+/// The output format chosen by `--format`, `--json`, `--csv` and `--md`. Only one may be given.
+fn choose_format(cli: &Cli): Result<Format, String> {
+    let mut chosen = Format.Table
+    let mut count: usize = 0
+    match cli.format.clone() {
+        Option.Some(name) => match parse_format(name.as_str()) {
+            Option.Some(f) => {
+                chosen = f
+                count += 1
+            }
+            Option.None => return Result.Err(format("unknown format '{}' (use table, json, csv, markdown or compact)", name)),
+        },
+        Option.None => {}
+    }
+    if cli.json {
+        chosen = Format.Json
+        count += 1
+    }
+    if cli.csv {
+        chosen = Format.Csv
+        count += 1
+    }
+    if cli.md {
+        chosen = Format.Markdown
+        count += 1
+    }
+    if count > 1 {
+        return Result.Err(String.from("choose only one of --format, --json, --csv and --md"))
+    }
+    Result.Ok(chosen)
+}
+
+/// A positive number from an option value.
+fn parse_number(text: String, flag: str): Result<usize, String> {
+    match usize.parse(text.as_str()) {
+        Result.Ok(n) => {
+            if n == 0 {
+                return Result.Err(format("{} must be at least 1", flag))
+            }
+            Result.Ok(n)
+        }
+        Result.Err(_) => Result.Err(format("{} expects a whole number, got '{}'", flag, text)),
     }
 }
 
-fn pad_right(text: str, width: usize): String {
-    let mut out = String.from(text)
-    let len = text.char_count()
-    let mut i = len
-    while i < width {
-        out.push(' ')
-        i += 1
-    }
-    out
-}
+/// Checks the command line and turns it into the settings the rest of the program uses.
+fn build_options(cli: &Cli): Result<Options, String> {
+    let out_format = choose_format(cli)?
 
-fn pad_left(text: str, width: usize): String {
-    let mut out = String.new()
-    let len = text.char_count()
-    let mut i = len
-    while i < width {
-        out.push(' ')
-        i += 1
+    let key = match cli.sort.clone() {
+        Option.Some(s) => match parse_sort_key(s.as_str()) {
+            Option.Some(k) => k,
+            Option.None => return Result.Err(format("unknown sort key '{}' (use code, lines, comments, blanks, files or name)", s)),
+        },
+        Option.None => SortKey.Code,
     }
-    out.push_str(text)
-    out
-}
 
-fn print_separator(show_docs: bool) {
-    if show_docs {
-        println("------------------------------------------------------------------------------------------")
-    } else {
-        println("-------------------------------------------------------------------------------")
+    let top = match cli.top.clone() {
+        Option.Some(t) => parse_number(t, "--top")?,
+        Option.None => 0,
     }
-}
 
-/// The Docs column (`docs` when shown, empty otherwise) followed by the blanks column.
-fn print_row(name: str, files: usize, stats: FileStats, show_docs: bool) {
-    let c1 = pad_right(name, 20)
-    let c2 = pad_left(format("{}", files).as_str(), 10)
-    let c3 = pad_left(format("{}", stats.lines).as_str(), 12)
-    let c4 = pad_left(format("{}", stats.code).as_str(), 12)
-    let c5 = pad_left(format("{}", stats.comments).as_str(), 12)
-    let docs = if show_docs { pad_left(format("{}", stats.docs).as_str(), 12) } else { String.new() }
-    let c6 = pad_left(format("{}", stats.blanks).as_str(), 12)
-    println(" {}{}{}{}{}{}{}", c1, c2, c3, c4, c5, docs, c6)
+    let max_depth = match cli.max_depth.clone() {
+        Option.Some(t) => parse_number(t, "--max-depth")?,
+        Option.None => 0,
+    }
+
+    let mut excludes: List<IgnoreRule> = List.new()
+    for pattern in cli.exclude.iter() {
+        for rule in parse_ignore_file(pattern.as_str().as_bytes(), "").into_iter() {
+            excludes.push(rule)
+        }
+    }
+
+    let walk = WalkConfig {
+        include_ignored: cli.include_ignored || cli.hidden,
+        follow: cli.follow,
+        max_depth: max_depth,
+        excludes: excludes,
+    }
+
+    let filter = Filter {
+        langs: split_list(&cli.lang, false),
+        include_ext: split_list(&cli.include_ext, true),
+        exclude_ext: split_list(&cli.exclude_ext, true),
+    }
+
+    let color = out_format == Format.Table && !cli.no_color && !env_set("NO_COLOR") && io.stdout().is_terminal()
+
+    let view = View {
+        show_files: cli.show_files,
+        show_docs: cli.show_docs,
+        show_percent: cli.percent,
+        show_bytes: cli.bytes || cli.size,
+        show_total: !cli.no_total,
+        quiet: cli.quiet,
+        color: color,
+    }
+
+    Result.Ok(Options {
+        format: out_format,
+        key: key,
+        reverse: cli.reverse,
+        top: top,
+        show_files: cli.show_files,
+        view: view,
+        walk: walk,
+        filter: filter,
+    })
 }
 
 fn main() {
     // Prints help/usage errors and exits on its own.
     let cli = Cli.parse_env()
 
-    let target = if cli.targets.is_empty() {
-        String.from(".")
-    } else {
-        cli.targets[0].clone()
-    }
-    let include_ignored = cli.include_ignored || cli.hidden
-    let show_files = cli.show_files
-    let show_docs = cli.show_docs
-
-    let root = Path.new(target.as_str())
-    if !root.exists() {
-        eprintln("error: path does not exist: {}", target)
+    if cli.version {
+        println("lines {}", VERSION)
         return
     }
 
-    let files = collect_files(target.as_str(), include_ignored)
+    let opts = match build_options(&cli) {
+        Result.Ok(o) => o,
+        Result.Err(msg) => {
+            eprintln("error: {}", msg)
+            process.exit(2)
+        }
+    }
+
+    let mut targets: List<String> = List.new()
+    for t in cli.targets.iter() {
+        targets.push(t.clone())
+    }
+    if cli.read_stdin {
+        for p in stdin_paths().into_iter() {
+            targets.push(p)
+        }
+    }
+    if targets.is_empty() && !cli.read_stdin {
+        targets.push(String.from("."))
+    }
+
+    let mut failed = false
+    let mut files: List<String> = List.new()
+    for target in targets.iter() {
+        if !Path.new(target.as_str()).exists() {
+            eprintln("error: path does not exist: {}", target)
+            failed = true
+            continue
+        }
+        for f in collect_files(target.as_str(), &opts.walk).into_iter() {
+            files.push(f)
+        }
+    }
+
+    // Targets can overlap (`src src/main.bd`), so each file is counted once.
+    if targets.len() > 1 {
+        let mut seen: Set<String> = Set.new()
+        let mut unique: List<String> = List.new()
+        for f in files.into_iter() {
+            let key = match fs.canonicalize(f.as_str()) {
+                Result.Ok(c) => c,
+                Result.Err(_) => f.clone(),
+            }
+            if !seen.contains(&key) {
+                seen.insert(key)
+                unique.push(f)
+            }
+        }
+        files = unique
+    }
 
     // `par_into_iter` hands each path over by value, so the rows reuse the path strings without copying them.
-    let file_rows = files.par_into_iter().filter_map(|p| count_file(p)).collect()
+    let filter = &opts.filter
+    let file_rows: List<FileRow> = files.par_into_iter().filter_map(|p| count_file(p, filter)).collect()
 
-    if file_rows.is_empty() {
-        println("No recognized source files found.")
-        return
-    }
-
-    if show_files {
-        println("")
-        for row in file_rows.iter() {
-            println(
-                "{} [{}] lines={} code={} comments={} docs={} blanks={}",
-                row.path,
-                row.lang,
-                row.stats.lines,
-                row.stats.code,
-                row.stats.comments,
-                row.stats.docs,
-                row.stats.blanks,
-            )
+    let quiet = opts.view.quiet
+    let text_format = opts.format == Format.Table || opts.format == Format.Markdown || opts.format == Format.Compact
+    if file_rows.is_empty() && text_format {
+        if !quiet {
+            println("No recognized source files found.")
         }
+    } else {
+        let report = build_report(&file_rows, opts.key, opts.reverse, opts.top, opts.show_files)
+        print("{}", render(opts.format, &report, &opts.view))
     }
 
-    let mut totals: Map<String, LangSummary> = Map.new()
-    for row in file_rows.into_iter() {
-        merge_file_row(row, &mut totals)
+    if failed {
+        process.exit(1)
     }
-
-    let mut rows: List<LangSummary> = List.new()
-    for (_, summary) in totals.into_iter() {
-        rows.push(summary)
-    }
-
-    rows.sort_by(|a, b| {
-        if a.stats.code != b.stats.code {
-            return b.stats.code.cmp(&a.stats.code)
-        }
-        if a.stats.lines != b.stats.lines {
-            return b.stats.lines.cmp(&a.stats.lines)
-        }
-        a.name.cmp(&b.name)
-    })
-
-    let mut total_files: usize = 0
-    let mut total_stats = FileStats.zero()
-
-    print_separator(show_docs)
-    let docs_header = if show_docs { pad_left("Docs", 12) } else { String.new() }
-    println(
-        " {}{}{}{}{}{}{}",
-        pad_right("Language", 20),
-        pad_left("Files", 10),
-        pad_left("Lines", 12),
-        pad_left("Code", 12),
-        pad_left("Comments", 12),
-        docs_header,
-        pad_left("Blanks", 12),
-    )
-    print_separator(show_docs)
-
-    for row in rows.iter() {
-        print_row(row.name.as_str(), row.files, row.stats.clone(), show_docs)
-        total_files += row.files
-        total_stats.add(row.stats.clone())
-    }
-
-    print_separator(show_docs)
-    print_row("Total", total_files, total_stats, show_docs)
-    print_separator(show_docs)
 }
 
 test "cli parses flags and a target" {
@@ -453,6 +742,79 @@ test "cli reports help as info" {
     }
 }
 
+test "cli takes several targets and repeatable list options" {
+    let cli = Cli.try_parse(&split_args("src tests -l rust,burdin -l go -e a -e b --sort lines -r"))?
+    assert_eq(cli.targets.len(), 2)?
+    assert_eq(cli.lang.len(), 2)?
+    assert_eq(cli.exclude.len(), 2)?
+    assert_eq(cli.sort.clone().unwrap().as_str(), "lines")?
+    assert(cli.reverse)?
+}
+
+test "cli reads the output format, shorthands and filters" {
+    let cli = Cli.try_parse(&split_args("--format markdown --include-ext rs,.py --exclude-ext md --max-depth 2 -L --stdin -q --no-total --top 3"))?
+    assert_eq(cli.format.clone().unwrap().as_str(), "markdown")?
+    assert_eq(cli.include_ext.len(), 1)?
+    assert_eq(cli.exclude_ext.len(), 1)?
+    assert_eq(cli.max_depth.clone().unwrap().as_str(), "2")?
+    assert(cli.follow)?
+    assert(cli.read_stdin)?
+    assert(cli.quiet)?
+    assert(cli.no_total)?
+    assert_eq(cli.top.clone().unwrap().as_str(), "3")?
+    let json = Cli.try_parse(&split_args("--json --percent --bytes -V"))?
+    assert(json.json)?
+    assert(json.percent)?
+    assert(json.version)?
+}
+
+test "choose_format accepts one format and rejects conflicts and unknown names" {
+    let json = Cli.try_parse(&split_args("--json"))?
+    assert(choose_format(&json).unwrap() == Format.Json)?
+    let both = Cli.try_parse(&split_args("--json --csv"))?
+    assert(choose_format(&both).is_err())?
+    let bad = Cli.try_parse(&split_args("--format yaml"))?
+    assert(choose_format(&bad).is_err())?
+}
+
+test "parse_number accepts positive whole numbers only" {
+    assert_eq(parse_number(String.from("7"), "--top").unwrap(), 7)?
+    assert(parse_number(String.from("0"), "--top").is_err())?
+    assert(parse_number(String.from("x"), "--top").is_err())?
+}
+
+test "split_list lowercases, trims and strips dots for extensions" {
+    let mut raw: List<String> = List.new()
+    raw.push(String.from(" Rust, burdin ,, .PY "))
+    let langs = split_list(&raw, false)
+    assert_eq(langs.len(), 3)?
+    assert_eq(langs[0].as_str(), "rust")?
+    assert_eq(langs[2].as_str(), ".py")?
+    let exts = split_list(&raw, true)
+    assert_eq(exts[2].as_str(), "py")?
+}
+
+test "ext_allowed applies include and exclude lists" {
+    let mut include: List<String> = List.new()
+    include.push(String.from("rs"))
+    let mut exclude: List<String> = List.new()
+    exclude.push(String.from("md"))
+    let filter = Filter {
+        langs: List.new(),
+        include_ext: include,
+        exclude_ext: exclude,
+    }
+    assert(ext_allowed("src/main.rs", &filter))?
+    assert(!ext_allowed("src/main.py", &filter))?
+    assert(!ext_allowed("Makefile", &filter))?
+    let none = Filter {
+        langs: List.new(),
+        include_ext: List.new(),
+        exclude_ext: List.new(),
+    }
+    assert(ext_allowed("Makefile", &none))?
+}
+
 test "first_line_text handles multibyte utf8 and single line" {
     assert_eq(first_line_text("# café\nnext".as_bytes()).unwrap().as_str(), "# café")?
     assert_eq(first_line_text("single line".as_bytes()).unwrap().as_str(), "single line")?
@@ -480,3 +842,53 @@ test "spec_from_first_line detects scripts from the shebang" {
     assert_eq(py.name.as_str(), "Python")?
     assert(spec_from_first_line("hello\n".as_bytes()).is_none())?
 }
+
+fn walk_config(max_depth: usize, excludes: List<IgnoreRule>): WalkConfig {
+    WalkConfig {
+        include_ignored: true,
+        follow: false,
+        max_depth: max_depth,
+        excludes: excludes,
+    }
+}
+
+/// A fresh fixture under the temp directory with the layout `a.rs`, `sub/b.py` and `sub/deep/c.rs`.
+fn make_fixture(name: str): String {
+    let base = format("{}/lines-test-{}", env.get("TEMP") orelse String.from("/tmp"), name)
+    fs.remove_dir_all(base.as_str())
+    fs.create_dir_all(format("{}/sub/deep", base).as_str()).unwrap()
+    fs.write(format("{}/a.rs", base).as_str(), "fn a() {{}}\n".as_bytes()).unwrap()
+    fs.write(format("{}/sub/b.py", base).as_str(), "x = 1\n".as_bytes()).unwrap()
+    fs.write(format("{}/sub/deep/c.rs", base).as_str(), "fn c() {{}}\n".as_bytes()).unwrap()
+    base
+}
+
+test "collect_files honors --max-depth counting the target's files as level 1" {
+    let base = make_fixture("depth")
+    assert_eq(collect_files(base.as_str(), &walk_config(1, List.new())).len(), 1)?
+    assert_eq(collect_files(base.as_str(), &walk_config(2, List.new())).len(), 2)?
+    assert_eq(collect_files(base.as_str(), &walk_config(0, List.new())).len(), 3)?
+    fs.remove_dir_all(base.as_str())
+}
+
+test "collect_files applies --exclude patterns below the target" {
+    let base = make_fixture("exclude")
+    let mut excludes: List<IgnoreRule> = List.new()
+    for rule in parse_ignore_file("*.py\n".as_bytes(), "").into_iter() {
+        excludes.push(rule)
+    }
+    let files = collect_files(base.as_str(), &walk_config(0, excludes))
+    assert_eq(files.len(), 2)?
+    for f in files.iter() {
+        assert(!f.as_str().ends_with(".py"))?
+    }
+    fs.remove_dir_all(base.as_str())
+}
+
+test "collect_files accepts a single file target" {
+    let base = make_fixture("single")
+    let files = collect_files(format("{}/a.rs", base).as_str(), &walk_config(0, List.new()))
+    assert_eq(files.len(), 1)?
+    fs.remove_dir_all(base.as_str())
+}
+

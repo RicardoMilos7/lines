@@ -75,10 +75,45 @@ lines [PATH] [OPTIONS]
 
 ### Options
 
-- `-f`, `--files`: Show per-file line counts
+Output:
+
+- `-f`, `--files`: Show the files of each language, in an aligned table under the language's section
 - `--docs`: Show doc comments in a separate column (they are still counted as comments)
+- `--format <table|json|csv|markdown|compact>`: Choose the output format (default `table`). `--json`, `--csv` and `--md` are shorthands; give only one format
+- `-s`, `--sort <code|lines|comments|blanks|files|name>`: Sort by this column (default `code`). Ties go to lines, then name
+- `-r`, `--reverse`: Reverse the sort order
+- `--top <N>`: Show only the top N languages (with `-f`, also the top N files per language). The total still covers everything
+- `--no-total`: Hide the total row
+- `-q`, `--quiet`: Print only the rows (no header, rules or total)
+- `--percent`: Show each language's share of the total code lines
+- `--bytes`, `--size`: Show the total size of each language's files
+- `--no-color`: Turn off colors. The table is colored only when stdout is a terminal and `NO_COLOR` is not set
+
+Selecting files:
+
 - `-a`, `--all`, `--hidden`: Include ignored files and directories (`.gitignore` / `.ignore` / `.linesignore` rules, plus `target`, `.git`, `node_modules`, etc.)
+- `PATH...`: Count several paths at once; files reached twice are counted once
+- `--stdin`: Also read paths from stdin, one per line (e.g. `git ls-files | lines --stdin`)
+- `-l`, `--lang <LIST>`: Count only these languages, case-insensitive, comma-separated or repeated (e.g. `--lang rust,burdin`)
+- `-e`, `--exclude <PATTERN>`: Skip files and directories matching a gitignore-style pattern, relative to each target (repeatable)
+- `--include-ext <LIST>` / `--exclude-ext <LIST>`: Keep or skip files with these extensions (e.g. `--include-ext rs,py`)
+- `--max-depth <N>`: List at most N directory levels below each target (the target's own files are level 1)
+- `-L`, `--follow`: Follow symbolic links. Each directory and file is counted once, so cycles are safe
+
+Other:
+
+- `-V`, `--version`: Print the version
 - `-h`, `--help`: Print the help message
+
+Exit status is `1` if a path does not exist (the rest is still counted), and `2` for invalid options.
+
+### Output formats
+
+- `table` (default): aligned columns with rules, colored in a terminal
+- `json`: `{"languages": [...], "total": {...}}`, with a `file_list` per language when `-f` is set
+- `csv`: one row per language (with `-f`, a `kind` column adds `language`, `file` and `total` rows)
+- `markdown`: a Markdown table (with `-f`, a file table under each language heading)
+- `compact`: one `key=value` line per language (with `-f`, indented file lines)
 
 ### Examples
 
@@ -88,6 +123,15 @@ lines
 
 # Count lines in a specific project with per-file breakdown
 lines ~/Projects/my-app -f
+
+# Machine-readable summary of two directories, largest languages first
+lines src tests --json --top 5
+
+# Rust and Burdin only, skipping generated code, as a Markdown table with percentages
+lines . --lang rust,burdin --exclude 'generated/**' --md --percent
+
+# Only the files git tracks
+git ls-files | lines --stdin --csv
 ```
 
 ## License
