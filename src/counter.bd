@@ -595,3 +595,12 @@ test "count_lines reads the comment forms of PlantUML, Pascal, Smalltalk and For
     assert_eq(f.comments, 1)?
     assert_eq(f.code, 1)?
 }
+
+/// A sample of Burdin-like source for `bench` blocks: doc and line comments, block comments, strings, and blank lines.
+const BENCH_SAMPLE: str = "/// Adds two numbers.\nfn add(a: i32, b: i32): i32 {{\n    // the sum\n    let s = \"a // not a comment\"\n    /* a block\n       comment */\n    a + b\n}}\n\nfn main() {{\n    println(\"{{}}\", add(1, 2))\n}}\n"
+
+bench "count_lines on a Burdin source sample" {
+    let spec = rust_style()
+    let s = count_lines(BENCH_SAMPLE.as_bytes(), &spec)
+    assert(s.code > 0)
+}

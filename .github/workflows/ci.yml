@@ -26,11 +26,14 @@ jobs:
       - name: Check
         run: burdin check
 
+      - name: Build release
+        run: burdin build --release
+
       - name: Run tests
         run: burdin test
 
-      - name: Build release
-        run: burdin build --release
+      - name: End-to-end tests
+        run: pwsh -NoProfile -File tests/e2e.ps1 -Binary ./lines
 
       - name: Smoke test
         run: ./lines .

@@ -759,3 +759,10 @@ test "template and block delimiters are written with their literal braces" {
     assert_eq(oct.block_start.as_str(), "%{{")?
     assert_eq(oct.block_end.as_str(), "%}}")?
 }
+
+bench "detect_language by extension, filename and shebang" {
+    let by_ext = detect_language(Path.unix("src/main.bd"), "")
+    let by_name = detect_language(Path.unix("Makefile"), "")
+    let by_shebang = detect_language(Path.unix("run"), "#!/usr/bin/env python3")
+    assert(by_ext.is_some() && by_name.is_some() && by_shebang.is_some())
+}
