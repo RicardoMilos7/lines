@@ -6,7 +6,9 @@ A fast command-line code counter across programming languages (including [Burdin
 
 - Counts files, total lines, code lines, comment lines, and blank lines per language
 - Supports single-line comments, block comments, and nested block comments (e.g. Burdin, Rust)
+- Tracks strings that span lines: Rust raw strings (`r#"..."#`), multi-line string literals (JS/TS/Go template and raw strings, Python `'''`, Kotlin/Scala/Swift `"""`), and strings continued with a trailing backslash
 - Detects languages by filename, file extension, and shebang (`#!`)
+- Respects `.gitignore`, `.ignore`, and `.linesignore` rules in every directory it walks
 - Safely skips binary files (any file containing a NUL byte) and common ignored/build directories (`.git`, `target`, `node_modules`, etc.)
 
 ## Installation
@@ -43,7 +45,7 @@ lines [PATH] [OPTIONS]
 ### Options
 
 - `-f`, `--files`: Show per-file line counts
-- `-a`, `--all`, `--hidden`: Include ignored/hidden directories (`target`, `.git`, `node_modules`, etc.)
+- `-a`, `--all`, `--hidden`: Include ignored files and directories (`.gitignore` / `.ignore` / `.linesignore` rules, plus `target`, `.git`, `node_modules`, etc.)
 - `-h`, `--help`: Print the help message
 
 ### Examples

@@ -1,10 +1,19 @@
 use args.{Args, split_args}
 use args.derives.{Arg, Command, Positional}
 use counter.{FileStats, count_lines}
+use ignore.{IgnoreRule, add_ignore_file, clone_rules, is_ignored}
 use lang.{LangSpec, detect_by_shebang, detect_language_from_path}
 
 /// How many leading bytes are read to decide whether an extensionless file is a script.
 priv const SHEBANG_PROBE_BYTES: usize = 256
+
+/// A directory waiting to be listed. `rel` is its path from the scan root (`""` for the root). `rules` are the ignore
+/// rules inherited from its ancestors; the directory's own ignore files are added when it is listed.
+struct DirJob {
+    path: String,
+    rel: String,
+    rules: List<IgnoreRule>,
+}
 
 struct LangSummary {
     name: String,
@@ -22,7 +31,7 @@ struct FileRow {
 struct Cli: Deserialize, Args {
     #[Arg(short: 'f', long: "files", help: "Show per-file line counts")]
     show_files: bool
-    #[Arg(short: 'a', long: "all", help: "Include ignored/hidden directories (target, .git, node_modules, ...)")]
+    #[Arg(short: 'a', long: "all", help: "Include ignored files and directories (.gitignore rules, target, .git, node_modules, ...)")]
     include_ignored: bool
     #[Arg(long: "hidden", hidden: true)]
     hidden: bool
@@ -131,15 +140,27 @@ fn detect_from_shebang_file(path_str: str): Option<LangSpec> {
     spec_from_first_line(head.as_slice())
 }
 
-/// Lists one directory. Returns its regular files and its subdirectories as full paths. Symlinks are skipped, and
-/// the entry kind comes from the directory listing, so no `metadata` call is needed per entry.
-fn scan_dir(dir: str, include_ignored: bool): (List<String>, List<String>) {
+/// Lists one directory. Returns its regular files as full paths and its subdirectories as jobs. Symlinks are
+/// skipped, and the entry kind comes from the directory listing, so no `metadata` call is needed per entry.
+///
+/// Unless `include_ignored` is set, the directory's `.gitignore`, `.ignore` and `.linesignore` rules are added to
+/// its inherited rules, and entries they exclude are skipped (along with their whole subtree).
+fn scan_dir(job: &DirJob, include_ignored: bool): (List<String>, List<DirJob>) {
     let mut files: List<String> = List.new()
-    let mut dirs: List<String> = List.new()
-    let mut entries = match read_dir_entries(dir) {
+    let mut dirs: List<DirJob> = List.new()
+    let mut entries = match read_dir_entries(job.path.as_str()) {
         Result.Ok(e) => e,
         Result.Err(_) => return (files, dirs),
     }
+
+    let mut rules: List<IgnoreRule> = List.new()
+    if !include_ignored {
+        rules = clone_rules(&job.rules)
+        add_ignore_file(&mut rules, format("{}/.gitignore", job.path).as_str(), job.rel.as_str())
+        add_ignore_file(&mut rules, format("{}/.ignore", job.path).as_str(), job.rel.as_str())
+        add_ignore_file(&mut rules, format("{}/.linesignore", job.path).as_str(), job.rel.as_str())
+    }
+
     loop {
         let entry = match entries.next() {
             Option.Some(Result.Ok(e)) => e,
@@ -148,9 +169,25 @@ fn scan_dir(dir: str, include_ignored: bool): (List<String>, List<String>) {
         if !include_ignored && is_ignored_name(entry.name.as_str()) {
             continue
         }
-        if entry.is_dir() {
-            dirs.push(entry.path)
-        } else if entry.is_file() {
+        let is_dir = entry.is_dir()
+        if !is_dir && !entry.is_file() {
+            continue
+        }
+        let rel = if job.rel.is_empty() {
+            String.from(entry.name.as_str())
+        } else {
+            format("{}/{}", job.rel, entry.name)
+        }
+        if !include_ignored && is_ignored(&rules, rel.as_str(), entry.name.as_str(), is_dir) {
+            continue
+        }
+        if is_dir {
+            dirs.push(DirJob {
+                path: entry.path,
+                rel: rel,
+                rules: clone_rules(&rules),
+            })
+        } else {
             files.push(entry.path)
         }
     }
@@ -176,11 +213,15 @@ fn collect_files(target: str, include_ignored: bool): List<String> {
         return files
     }
 
-    let mut frontier: List<String> = List.new()
-    frontier.push(String.from(target))
+    let mut frontier: List<DirJob> = List.new()
+    frontier.push(DirJob {
+        path: String.from(target),
+        rel: String.new(),
+        rules: List.new(),
+    })
     while !frontier.is_empty() {
-        let scanned = frontier.par_iter().map(|dir| scan_dir(dir.as_str(), include_ignored)).collect()
-        let mut next: List<String> = List.new()
+        let scanned = frontier.par_iter().map(|job| scan_dir(job, include_ignored)).collect()
+        let mut next: List<DirJob> = List.new()
         for (dir_files, sub_dirs) in scanned.into_iter() {
             for file in dir_files.into_iter() {
                 files.push(file)

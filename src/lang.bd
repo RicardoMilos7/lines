@@ -7,6 +7,10 @@ struct LangSpec {
     nested_comments: bool,
     string_quotes: bool,
     single_quotes: bool,
+    /// Delimiter of strings that may span lines (JS template literals, Go raw strings, Python `'''`). Empty for none.
+    ml_quote: String,
+    /// Rust-style `r#"..."#` raw strings.
+    raw_strings: bool,
 }
 
 LangSpec {
@@ -20,6 +24,21 @@ LangSpec {
         string_quotes: bool,
         single_quotes: bool,
     ): LangSpec {
+        LangSpec.full(name, line_comment, line_comment2, block_start, block_end, nested_comments, string_quotes, single_quotes, "", false)
+    }
+
+    fn full(
+        name: str,
+        line_comment: str,
+        line_comment2: str,
+        block_start: str,
+        block_end: str,
+        nested_comments: bool,
+        string_quotes: bool,
+        single_quotes: bool,
+        ml_quote: str,
+        raw_strings: bool,
+    ): LangSpec {
         LangSpec {
             name: String.from(name),
             line_comment: String.from(line_comment),
@@ -29,12 +48,39 @@ LangSpec {
             nested_comments: nested_comments,
             string_quotes: string_quotes,
             single_quotes: single_quotes,
+            ml_quote: String.from(ml_quote),
+            raw_strings: raw_strings,
         }
     }
 }
 
 fn c_style(name: str, nested: bool, single_quotes: bool): LangSpec {
     LangSpec.new(name, "//", "", "/*", "*/", nested, true, single_quotes)
+}
+
+/// JavaScript and TypeScript: `//` and `/* */` comments, with multi-line template literals.
+fn template_style(name: str, single_quotes: bool): LangSpec {
+    LangSpec.full(name, "//", "", "/*", "*/", false, true, single_quotes, "`", false)
+}
+
+/// Kotlin, Scala and Swift: `"""` strings that span lines.
+fn triple_quote_style(name: str, nested: bool): LangSpec {
+    LangSpec.full(name, "//", "", "/*", "*/", nested, true, false, "\"\"\"", false)
+}
+
+/// Rust: nested block comments, multi-line `"..."` strings and `r#"..."#` raw strings.
+fn rust_style(): LangSpec {
+    LangSpec.full("Rust", "//", "", "/*", "*/", true, true, false, "\"", true)
+}
+
+/// Go: `"..."` strings and multi-line backtick raw strings.
+fn go_style(): LangSpec {
+    LangSpec.full("Go", "//", "", "/*", "*/", false, true, false, "`", false)
+}
+
+/// Python: `#` comments, `"""` blocks (docstrings are counted as comments) and multi-line `'''` strings.
+fn python_style(): LangSpec {
+    LangSpec.full("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true, "'''", false)
 }
 
 fn hash_style(name: str, single_quotes: bool): LangSpec {
@@ -63,18 +109,18 @@ fn detect_by_extension(ext: str): Option<LangSpec> {
     let lower = ext.to_ascii_lowercase()
     match lower.as_str() {
         "bd" | "burdin" => Option.Some(c_style("Burdin", true, false))
-        "rs" => Option.Some(c_style("Rust", true, false))
+        "rs" => Option.Some(rust_style())
         "c" | "h" => Option.Some(c_style("C", false, false))
         "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "ipp" => Option.Some(c_style("C++", false, false))
         "cs" => Option.Some(c_style("C#", false, false))
         "java" => Option.Some(c_style("Java", false, false))
-        "kt" | "kts" => Option.Some(c_style("Kotlin", true, false))
-        "swift" => Option.Some(c_style("Swift", true, false))
-        "go" => Option.Some(c_style("Go", false, false))
+        "kt" | "kts" => Option.Some(triple_quote_style("Kotlin", true))
+        "swift" => Option.Some(triple_quote_style("Swift", true))
+        "go" => Option.Some(go_style())
         "zig" => Option.Some(LangSpec.new("Zig", "//", "", "", "", false, true, false))
-        "js" | "mjs" | "cjs" | "jsx" => Option.Some(c_style("JavaScript", false, true))
-        "ts" | "mts" | "cts" | "tsx" => Option.Some(c_style("TypeScript", false, true))
-        "py" | "pyi" | "pyw" => Option.Some(LangSpec.new("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true))
+        "js" | "mjs" | "cjs" | "jsx" => Option.Some(template_style("JavaScript", true))
+        "ts" | "mts" | "cts" | "tsx" => Option.Some(template_style("TypeScript", true))
+        "py" | "pyi" | "pyw" => Option.Some(python_style())
         "rb" | "rake" | "gemspec" => Option.Some(LangSpec.new("Ruby", "#", "", "=begin", "=end", false, true, true))
         "php" | "phtml" => Option.Some(LangSpec.new("PHP", "//", "#", "/*", "*/", false, true, true))
         "sh" | "bash" | "zsh" | "fish" | "ksh" => Option.Some(hash_style("Shell", true))
@@ -83,7 +129,7 @@ fn detect_by_extension(ext: str): Option<LangSpec> {
         "lua" => Option.Some(LangSpec.new("Lua", "--", "", "--[[", "]]", false, true, true))
         "r" => Option.Some(hash_style("R", true))
         "jl" => Option.Some(LangSpec.new("Julia", "#", "", "#=", "=#", true, true, false))
-        "scala" | "sc" => Option.Some(c_style("Scala", true, false))
+        "scala" | "sc" => Option.Some(triple_quote_style("Scala", true))
         "dart" => Option.Some(c_style("Dart", false, true))
         "hs" | "lhs" => Option.Some(LangSpec.new("Haskell", "--", "", "{{-", "-}}", true, true, false))
         "ml" | "mli" => Option.Some(LangSpec.new("OCaml", "", "", "(*", "*)", true, true, false))
@@ -143,7 +189,7 @@ fn detect_by_shebang(first_line: str): Option<LangSpec> {
         return Option.None
     }
     if trimmed.contains("python") {
-        return Option.Some(LangSpec.new("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true))
+        return Option.Some(python_style())
     }
     if trimmed.contains("bash") || trimmed.contains("/sh") || trimmed.contains("zsh") || trimmed.contains("fish") {
         return Option.Some(hash_style("Shell", true))
@@ -198,6 +244,21 @@ fn detect_language(path: Path, first_line: str): Option<LangSpec> {
         Option.Some(spec) => Option.Some(spec)
         Option.None => detect_by_shebang(first_line)
     }
+}
+
+test "languages with multi-line strings and raw strings get their delimiters" {
+    let go = detect_language(Path.unix("main.go"), "").unwrap()
+    assert_eq(go.ml_quote.as_str(), "`")?
+    let js = detect_language(Path.unix("app.ts"), "").unwrap()
+    assert_eq(js.ml_quote.as_str(), "`")?
+    let py = detect_language(Path.unix("tool.py"), "").unwrap()
+    assert_eq(py.ml_quote.as_str(), "'''")?
+    let rs = detect_language(Path.unix("lib.rs"), "").unwrap()
+    assert(rs.raw_strings)?
+    assert_eq(rs.ml_quote.as_str(), "\"")?
+    let c = detect_language(Path.unix("main.c"), "").unwrap()
+    assert_eq(c.ml_quote.as_str(), "")?
+    assert(!c.raw_strings)?
 }
 
 test "detect language by extension filename and shebang" {

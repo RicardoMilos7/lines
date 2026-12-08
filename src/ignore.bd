@@ -1,0 +1,315 @@
+/// One pattern from a `.gitignore`, `.ignore` or `.linesignore` file, scoped to the directory that file lives in.
+struct IgnoreRule {
+    /// The glob, without the leading `!`, the trailing `/` and the leading anchoring `/`.
+    pattern: String,
+    /// The directory of the ignore file, relative to the scan root (`""` for the root itself).
+    base: String,
+    /// Written with a leading `!`: re-includes an entry that an earlier rule excluded.
+    negated: bool,
+    /// Written with a trailing `/`: matches directories only.
+    dir_only: bool,
+    /// Contains a `/` before the trailing one: matched against the path below `base`, not the name alone.
+    anchored: bool,
+}
+
+IgnoreRule {
+    fn clone(&self): IgnoreRule {
+        IgnoreRule {
+            pattern: self.pattern.clone(),
+            base: self.base.clone(),
+            negated: self.negated,
+            dir_only: self.dir_only,
+            anchored: self.anchored,
+        }
+    }
+
+    /// Whether this rule matches an entry. `rel` is the entry's path from the scan root and `name` its last component.
+    fn matches(&self, rel: str, name: str, is_dir: bool): bool {
+        if self.dir_only && !is_dir {
+            return false
+        }
+        if self.anchored {
+            let skip: usize = if self.base.is_empty() { 0 } else { self.base.len() + 1 }
+            glob_match(self.pattern.as_bytes(), 0, rel.as_bytes(), skip)
+        } else {
+            glob_match(self.pattern.as_bytes(), 0, name.as_bytes(), 0)
+        }
+    }
+}
+
+/// Index of the `]` that closes the class opened at `pi`, or the pattern length when the class is never closed.
+fn class_end(p: [u8], pi: usize): usize {
+    let plen = p.len()
+    let mut j = pi + 1
+    if j < plen && (p[j] == 33 || p[j] == 94) {
+        j += 1
+    }
+    // A `]` right after the opening (or after `!`/`^`) is a literal member.
+    if j < plen && p[j] == 93 {
+        j += 1
+    }
+    while j < plen && p[j] != 93 {
+        j += 1
+    }
+    j
+}
+
+/// Whether byte `ch` is a member of the class `p[pi..=close]`. Supports `a-z` ranges and a leading `!` or `^`.
+fn class_matches(p: [u8], pi: usize, close: usize, ch: u8): bool {
+    let mut i = pi + 1
+    let mut negate = false
+    if p[i] == 33 || p[i] == 94 {
+        negate = true
+        i += 1
+    }
+    let mut found = false
+    while i < close {
+        if i + 2 < close && p[i + 1] == 45 {
+            if ch >= p[i] && ch <= p[i + 2] {
+                found = true
+            }
+            i += 3
+        } else {
+            if ch == p[i] {
+                found = true
+            }
+            i += 1
+        }
+    }
+    found != negate
+}
+
+/// Matches the glob `p[pi..]` against the text `t[ti..]`. `*` and `?` do not cross `/`, `**` does (and `**/` may
+/// match no directory at all), and `[...]` is a character class. A `\` makes the next byte literal.
+fn glob_match(p: [u8], pi: usize, t: [u8], ti: usize): bool {
+    let plen = p.len()
+    let tlen = t.len()
+    if pi == plen {
+        return ti == tlen
+    }
+    let c = p[pi]
+
+    if c == 42 {
+        if pi + 1 < plen && p[pi + 1] == 42 {
+            let rest = pi + 2
+            if rest < plen && p[rest] == 47 && glob_match(p, rest + 1, t, ti) {
+                return true
+            }
+            let mut k = ti
+            while k <= tlen {
+                if glob_match(p, rest, t, k) {
+                    return true
+                }
+                k += 1
+            }
+            return false
+        }
+        let mut k = ti
+        while k <= tlen {
+            if glob_match(p, pi + 1, t, k) {
+                return true
+            }
+            if k == tlen || t[k] == 47 {
+                return false
+            }
+            k += 1
+        }
+        return false
+    }
+
+    if c == 63 {
+        return ti < tlen && t[ti] != 47 && glob_match(p, pi + 1, t, ti + 1)
+    }
+
+    if c == 91 {
+        let close = class_end(p, pi)
+        if close < plen {
+            return ti < tlen && t[ti] != 47 && class_matches(p, pi, close, t[ti]) && glob_match(p, close + 1, t, ti + 1)
+        }
+        // An unclosed `[` is an ordinary byte, handled below.
+    }
+
+    if c == 92 && pi + 1 < plen {
+        return ti < tlen && t[ti] == p[pi + 1] && glob_match(p, pi + 2, t, ti + 1)
+    }
+
+    ti < tlen && t[ti] == c && glob_match(p, pi + 1, t, ti + 1)
+}
+
+/// The bytes `bytes[start..end]` as text. Returns `None` when they are not valid UTF-8, so such a line is skipped
+/// instead of reaching the string methods.
+fn line_text(bytes: [u8], start: usize, end: usize): Option<String> {
+    let mut buf: List<u8> = List.new()
+    let mut i = start
+    while i < end {
+        buf.push(bytes[i])
+        i += 1
+    }
+    match buf.to_text() {
+        Result.Ok(s) => Option.Some(s),
+        Result.Err(_) => Option.None,
+    }
+}
+
+/// Parses the rules of one ignore file. `base` is the directory the file lives in, relative to the scan root.
+/// Blank lines and `#` comments are skipped. Trailing spaces and tabs are not part of a pattern.
+fn parse_ignore_file(bytes: [u8], base: str): List<IgnoreRule> {
+    let mut rules: List<IgnoreRule> = List.new()
+    let len = bytes.len()
+    let mut start: usize = 0
+    while start < len {
+        let mut end = start
+        while end < len && bytes[end] != 10 {
+            end += 1
+        }
+
+        let mut s = start
+        let mut e = end
+        while e > s && (bytes[e - 1] == 32 || bytes[e - 1] == 9 || bytes[e - 1] == 13) {
+            e -= 1
+        }
+
+        if e > s && bytes[s] != 35 {
+            // `\!` and `\#` are literal, not negation or a comment.
+            let mut negated = false
+            if bytes[s] == 33 {
+                negated = true
+                s += 1
+            } else if bytes[s] == 92 && s + 1 < e && (bytes[s + 1] == 33 || bytes[s + 1] == 35) {
+                s += 1
+            }
+
+            let mut dir_only = false
+            if e > s && bytes[e - 1] == 47 {
+                dir_only = true
+                e -= 1
+            }
+
+            let mut anchored = false
+            let mut k = s
+            while k < e {
+                if bytes[k] == 47 {
+                    anchored = true
+                }
+                k += 1
+            }
+            if e > s && bytes[s] == 47 {
+                s += 1
+            }
+
+            if e > s {
+                match line_text(bytes, s, e) {
+                    Option.Some(pattern) => rules.push(IgnoreRule {
+                        pattern: pattern,
+                        base: String.from(base),
+                        negated: negated,
+                        dir_only: dir_only,
+                        anchored: anchored,
+                    }),
+                    Option.None => {}
+                }
+            }
+        }
+
+        start = end + 1
+    }
+    rules
+}
+
+/// Reads the rules of one ignore file. A missing or unreadable file has no rules.
+fn read_ignore_rules(path: str, base: str): List<IgnoreRule> {
+    match read(path) {
+        Result.Ok(bytes) => parse_ignore_file(bytes.as_slice(), base),
+        Result.Err(_) => List.new(),
+    }
+}
+
+/// Appends the rules of the ignore file at `path` to `rules`.
+fn add_ignore_file(rules: &mut List<IgnoreRule>, path: str, base: str) {
+    for rule in read_ignore_rules(path, base).into_iter() {
+        rules.push(rule)
+    }
+}
+
+/// A copy of `rules`, so a subdirectory can extend its parent's rules without changing them.
+fn clone_rules(rules: &List<IgnoreRule>): List<IgnoreRule> {
+    let mut out: List<IgnoreRule> = List.new()
+    for rule in rules.iter() {
+        out.push(rule.clone())
+    }
+    out
+}
+
+/// Whether an entry is ignored. Rules are checked in order and the last match decides, so a `!` rule can re-include
+/// an entry that an earlier rule excluded. Rules are ordered from the scan root down, so a deeper file overrides a
+/// shallower one.
+fn is_ignored(rules: &List<IgnoreRule>, rel: str, name: str, is_dir: bool): bool {
+    let mut ignored = false
+    let mut i: usize = 0
+    while i < rules.len() {
+        if rules[i].matches(rel, name, is_dir) {
+            ignored = !rules[i].negated
+        }
+        i += 1
+    }
+    ignored
+}
+
+fn glob_str(p: str, t: str): bool {
+    glob_match(p.as_bytes(), 0, t.as_bytes(), 0)
+}
+
+test "glob matches stars, question marks and classes without crossing slashes" {
+    assert(glob_str("*.log", "debug.log"))?
+    assert(!glob_str("*.log", "dir/debug.log"))?
+    assert(glob_str("f?o", "foo"))?
+    assert(!glob_str("f?o", "f/o"))?
+    assert(glob_str("[ab]x", "bx"))?
+    assert(!glob_str("[!ab]x", "bx"))?
+    assert(glob_str("[a-c]x", "bx"))?
+    assert(glob_str("[unclosed", "[unclosed"))?
+}
+
+test "glob double star matches across directories" {
+    assert(glob_str("**/foo", "foo"))?
+    assert(glob_str("**/foo", "a/b/foo"))?
+    assert(glob_str("a/**", "a/x/y"))?
+    assert(!glob_str("a/**", "a"))?
+    assert(glob_str("a/**/b", "a/b"))?
+    assert(glob_str("a/**/b", "a/x/y/b"))?
+}
+
+test "parse_ignore_file reads patterns, comments and negation" {
+    let rules = parse_ignore_file("# comment\n\n*.log\n!keep.log\n/build/\nsrc/*.tmp\n\\#literal\n".as_bytes(), "")
+    assert_eq(rules.len(), 5)?
+    assert_eq(rules[0].pattern.as_str(), "*.log")?
+    assert(!rules[0].anchored)?
+    assert(rules[1].negated)?
+    assert_eq(rules[2].pattern.as_str(), "build")?
+    assert(rules[2].dir_only)?
+    assert(rules[2].anchored)?
+    assert(rules[3].anchored)?
+    assert_eq(rules[4].pattern.as_str(), "#literal")?
+}
+
+test "is_ignored applies the last matching rule" {
+    let rules = parse_ignore_file("*.log\n!keep.log\n".as_bytes(), "")
+    assert(is_ignored(&rules, "a.log", "a.log", false))?
+    assert(!is_ignored(&rules, "keep.log", "keep.log", false))?
+    assert(!is_ignored(&rules, "a.txt", "a.txt", false))?
+}
+
+test "is_ignored matches directory-only rules only against directories" {
+    let rules = parse_ignore_file("build/\n".as_bytes(), "")
+    assert(!is_ignored(&rules, "build", "build", false))?
+    assert(is_ignored(&rules, "build", "build", true))?
+}
+
+test "is_ignored scopes rules to the directory of their ignore file" {
+    let unanchored = parse_ignore_file("*.tmp\n".as_bytes(), "src")
+    assert(is_ignored(&unanchored, "src/x/y.tmp", "y.tmp", false))?
+
+    let anchored = parse_ignore_file("/gen\n".as_bytes(), "sub")
+    assert(is_ignored(&anchored, "sub/gen", "gen", true))?
+    assert(!is_ignored(&anchored, "sub/x/gen", "gen", true))?
+}
