@@ -286,13 +286,8 @@ fn count_lines(content: [u8], spec: &LangSpec): FileStats {
                 continue
             }
 
-            if match_at(content, i, end, lc1) || match_at(content, i, end, lc2) {
-                if starts_doc(content, i, end, doc1) || starts_doc(content, i, end, doc2) {
-                    doc_seen = true
-                }
-                break
-            }
-
+            // Block openers come before line comments: a block opener can start with a line-comment prefix
+            // (Julia `#=` and Nim `#[` vs `#`, Lua `--[[` vs `--`, AsciiDoc `////` vs `//`).
             if match_at(content, i, end, b_start) {
                 if spec.block_strings && has_code {
                     has_code = true
@@ -307,6 +302,13 @@ fn count_lines(content: [u8], spec: &LangSpec): FileStats {
                 block_depth += 1
                 i += b_start.len()
                 continue
+            }
+
+            if match_at(content, i, end, lc1) || match_at(content, i, end, lc2) {
+                if starts_doc(content, i, end, doc1) || starts_doc(content, i, end, doc2) {
+                    doc_seen = true
+                }
+                break
             }
 
             if ml.len() > 0 && match_at(content, i, end, ml) {
@@ -534,6 +536,64 @@ test "count_lines does not count /**/ or //// as doc comments" {
     assert_eq(s.code, 1)?
     assert_eq(s.comments, 2)?
     assert_eq(s.docs, 0)?
+}
+
+test "count_lines reads a block opener that starts like a line comment as a block" {
+    // Julia `#=` and Lua `--[[` open blocks even though `#` and `--` are line-comment prefixes.
+    let julia = LangSpec.new("Julia", "#", "", "#=", "=#", true, true, false)
+    let s = count_lines("#= a\n# b\n=#\nx\n".as_bytes(), &julia)
+    assert_eq(s.lines, 4)?
+    assert_eq(s.comments, 3)?
+    assert_eq(s.code, 1)?
+
+    let lua = LangSpec.new("Lua", "--", "", "--[[", "]]", false, true, true)
+    let l = count_lines("--[[\n-- inside\n]]\nx = 1 -- trailing\n".as_bytes(), &lua)
+    assert_eq(l.lines, 4)?
+    assert_eq(l.comments, 3)?
+    assert_eq(l.code, 1)?
+}
+
+test "count_lines reads AsciiDoc //// blocks as comments" {
+    let spec = LangSpec.new("AsciiDoc", "//", "", "////", "////", false, false, false)
+    let s = count_lines("////\nhidden\n////\n// line\ntext\n".as_bytes(), &spec)
+    assert_eq(s.lines, 5)?
+    assert_eq(s.comments, 4)?
+    assert_eq(s.code, 1)?
+}
+
+test "count_lines reads Thrift # and // comments and nested Typst block comments" {
+    let thrift = LangSpec.new("Thrift", "//", "#", "/*", "*/", false, true, true)
+    let t = count_lines("# hash\n// slash\nstruct X {{}}\n".as_bytes(), &thrift)
+    assert_eq(t.comments, 2)?
+    assert_eq(t.code, 1)?
+
+    let typst = c_style("Typst", true, false)
+    let s = count_lines("/* a /* b */ still */ #let x = 1\n".as_bytes(), &typst)
+    assert_eq(s.code, 1)?
+    assert_eq(s.comments, 0)?
+}
+
+test "count_lines reads the comment forms of PlantUML, Pascal, Smalltalk and Forth" {
+    let plantuml = LangSpec.new("PlantUML", "'", "", "/'", "'/", false, true, false)
+    let p = count_lines("' hi\n/' a\n b '/\nx\n".as_bytes(), &plantuml)
+    assert_eq(p.comments, 3)?
+    assert_eq(p.code, 1)?
+
+    // Pascal `{ }` comments: literal braces are written doubled.
+    let pascal = LangSpec.new("Pascal", "//", "", "{{", "}}", false, false, true)
+    let q = count_lines("{{ a\n b }}\nx := 1 {{ c }}\n".as_bytes(), &pascal)
+    assert_eq(q.comments, 2)?
+    assert_eq(q.code, 1)?
+
+    let smalltalk = LangSpec.new("Smalltalk", "", "", "\"", "\"", false, false, true)
+    let st = count_lines("\"quoted comment\"\nx := 'a'\n".as_bytes(), &smalltalk)
+    assert_eq(st.comments, 1)?
+    assert_eq(st.code, 1)?
+
+    let forth = LangSpec.new("Forth", "\\", "", "(", ")", false, false, false)
+    let f = count_lines("\\ comment\n1 2 + .\n".as_bytes(), &forth)
+    assert_eq(f.comments, 1)?
+    assert_eq(f.code, 1)?
 }
 
 /// A sample of Burdin-like source for `bench` blocks: doc and line comments, block comments, strings, and blank lines.
