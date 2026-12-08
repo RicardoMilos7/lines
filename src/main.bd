@@ -1,7 +1,7 @@
 use args.{Args, split_args}
 use args.derives.{Arg, Command, Positional}
 use counter.{FileStats, count_lines}
-use ignore.{IgnoreRule, add_ignore_file, clone_rules, is_ignored}
+use ignore.{IgnoreRule, add_ignore_file, clone_rules, is_ignored, repo_ignore_rules}
 use lang.{LangSpec, detect_by_shebang, detect_language_from_path}
 
 /// How many leading bytes are read to decide whether an extensionless file is a script.
@@ -33,6 +33,8 @@ struct Cli: Deserialize, Args {
     show_files: bool
     #[Arg(short: 'a', long: "all", help: "Include ignored files and directories (.gitignore rules, target, .git, node_modules, ...)")]
     include_ignored: bool
+    #[Arg(long: "docs", help: "Show doc comments (///, //!, /** */, docstrings) as a separate column")]
+    show_docs: bool
     #[Arg(long: "hidden", hidden: true)]
     hidden: bool
     #[Positional]
@@ -213,11 +215,14 @@ fn collect_files(target: str, include_ignored: bool): List<String> {
         return files
     }
 
+    // Inside a git repository, the ignore rules of the enclosing directories and the target's path from the root
+    // come first, so anchored patterns in those files match the same paths the walk sees.
+    let (inherited, target_rel) = repo_ignore_rules(target, include_ignored)
     let mut frontier: List<DirJob> = List.new()
     frontier.push(DirJob {
         path: String.from(target),
-        rel: String.new(),
-        rules: List.new(),
+        rel: target_rel,
+        rules: inherited,
     })
     while !frontier.is_empty() {
         let scanned = frontier.par_iter().map(|job| scan_dir(job, include_ignored)).collect()
@@ -304,18 +309,24 @@ fn pad_left(text: str, width: usize): String {
     out
 }
 
-fn print_separator() {
-    println("-------------------------------------------------------------------------------")
+fn print_separator(show_docs: bool) {
+    if show_docs {
+        println("------------------------------------------------------------------------------------------")
+    } else {
+        println("-------------------------------------------------------------------------------")
+    }
 }
 
-fn print_row(name: str, files: usize, stats: FileStats) {
+/// The Docs column (`docs` when shown, empty otherwise) followed by the blanks column.
+fn print_row(name: str, files: usize, stats: FileStats, show_docs: bool) {
     let c1 = pad_right(name, 20)
     let c2 = pad_left(format("{}", files).as_str(), 10)
     let c3 = pad_left(format("{}", stats.lines).as_str(), 12)
     let c4 = pad_left(format("{}", stats.code).as_str(), 12)
     let c5 = pad_left(format("{}", stats.comments).as_str(), 12)
+    let docs = if show_docs { pad_left(format("{}", stats.docs).as_str(), 12) } else { String.new() }
     let c6 = pad_left(format("{}", stats.blanks).as_str(), 12)
-    println(" {}{}{}{}{}{}", c1, c2, c3, c4, c5, c6)
+    println(" {}{}{}{}{}{}{}", c1, c2, c3, c4, c5, docs, c6)
 }
 
 fn main() {
@@ -329,6 +340,7 @@ fn main() {
     }
     let include_ignored = cli.include_ignored || cli.hidden
     let show_files = cli.show_files
+    let show_docs = cli.show_docs
 
     let root = Path.new(target.as_str())
     if !root.exists() {
@@ -350,12 +362,13 @@ fn main() {
         println("")
         for row in file_rows.iter() {
             println(
-                "{} [{}] lines={} code={} comments={} blanks={}",
+                "{} [{}] lines={} code={} comments={} docs={} blanks={}",
                 row.path,
                 row.lang,
                 row.stats.lines,
                 row.stats.code,
                 row.stats.comments,
+                row.stats.docs,
                 row.stats.blanks,
             )
         }
@@ -384,27 +397,29 @@ fn main() {
     let mut total_files: usize = 0
     let mut total_stats = FileStats.zero()
 
-    print_separator()
+    print_separator(show_docs)
+    let docs_header = if show_docs { pad_left("Docs", 12) } else { String.new() }
     println(
-        " {}{}{}{}{}{}",
+        " {}{}{}{}{}{}{}",
         pad_right("Language", 20),
         pad_left("Files", 10),
         pad_left("Lines", 12),
         pad_left("Code", 12),
         pad_left("Comments", 12),
+        docs_header,
         pad_left("Blanks", 12),
     )
-    print_separator()
+    print_separator(show_docs)
 
     for row in rows.iter() {
-        print_row(row.name.as_str(), row.files, row.stats.clone())
+        print_row(row.name.as_str(), row.files, row.stats.clone(), show_docs)
         total_files += row.files
         total_stats.add(row.stats.clone())
     }
 
-    print_separator()
-    print_row("Total", total_files, total_stats)
-    print_separator()
+    print_separator(show_docs)
+    print_row("Total", total_files, total_stats, show_docs)
+    print_separator(show_docs)
 }
 
 test "cli parses flags and a target" {

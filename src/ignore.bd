@@ -255,6 +255,283 @@ fn is_ignored(rules: &List<IgnoreRule>, rel: str, name: str, is_dir: bool): bool
     ignored
 }
 
+/// Reads a whole file. A missing or unreadable file gives no bytes.
+fn read_bytes(path: str): List<u8> {
+    match read(path) {
+        Result.Ok(bytes) => bytes,
+        Result.Err(_) => List.new(),
+    }
+}
+
+fn lower_byte(b: u8): u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+/// Whether `bytes[start..end]` equals `want`, ignoring ASCII case.
+fn eq_ci(bytes: [u8], start: usize, end: usize, want: str): bool {
+    let w = want.as_bytes()
+    if end - start != w.len() {
+        return false
+    }
+    let mut k: usize = 0
+    while k < w.len() {
+        if lower_byte(bytes[start + k]) != lower_byte(w[k]) {
+            return false
+        }
+        k += 1
+    }
+    true
+}
+
+/// The range `[start, end)` with leading and trailing spaces, tabs and carriage returns removed.
+fn trim_range(bytes: [u8], start: usize, end: usize): (usize, usize) {
+    let mut s = start
+    let mut e = end
+    while s < e && (bytes[s] == 32 || bytes[s] == 9 || bytes[s] == 13) {
+        s += 1
+    }
+    while e > s && (bytes[e - 1] == 32 || bytes[e - 1] == 9 || bytes[e - 1] == 13) {
+        e -= 1
+    }
+    (s, e)
+}
+
+/// The text after `key` on the first line that starts with it (ASCII case ignored), trimmed. `""` as the key matches
+/// the first non-blank line. `None` when no such line has a value.
+fn value_after(bytes: [u8], key: str): Option<String> {
+    let k = key.as_bytes()
+    let len = bytes.len()
+    let mut start: usize = 0
+    while start < len {
+        let mut end = start
+        while end < len && bytes[end] != 10 {
+            end += 1
+        }
+        let (s, e) = trim_range(bytes, start, end)
+        if e >= s + k.len() && eq_ci(bytes, s, s + k.len(), key) {
+            let (vs, ve) = trim_range(bytes, s + k.len(), e)
+            if ve > vs {
+                return line_text(bytes, vs, ve)
+            }
+            return Option.None
+        }
+        start = end + 1
+    }
+    Option.None
+}
+
+/// Resolves `p` against `base` unless `p` is already absolute. `..` and symlinks are normalized. `None` when the
+/// path does not exist.
+fn resolve_path(base: str, p: String): Option<String> {
+    let pb = p.as_bytes()
+    let is_abs = pb.len() > 0 && (pb[0] == 47 || pb[0] == 92 || (pb.len() > 1 && pb[1] == 58))
+    let joined = if is_abs { p.clone() } else { Path.new(base).join(p.as_str()).to_string() }
+    match fs.canonicalize(joined.as_str()) {
+        Result.Ok(s) => Option.Some(s),
+        Result.Err(_) => Option.None,
+    }
+}
+
+/// The git directory that holds shared files (`info/exclude`, `config`) for the repository at `root`. A `.git`
+/// directory is its own; a `.git` file (linked worktrees, submodules) points at the real directory with `gitdir:`,
+/// and that directory's `commondir` file, when present, names the shared one.
+fn git_common_dir(root: str): Option<String> {
+    let dot_git = Path.new(root).join(".git")
+    let is_dir = match dot_git.metadata() {
+        Result.Ok(m) => m.is_dir(),
+        Result.Err(_) => return Option.None,
+    }
+    if is_dir {
+        return Option.Some(dot_git.to_string())
+    }
+
+    let file_bytes = read_bytes(dot_git.to_string().as_str())
+    let gitdir = match value_after(file_bytes.as_slice(), "gitdir:") {
+        Option.Some(g) => match resolve_path(root, g) {
+            Option.Some(p) => p,
+            Option.None => return Option.None,
+        },
+        Option.None => return Option.None,
+    }
+
+    let common_bytes = read_bytes(format("{}/commondir", gitdir).as_str())
+    match value_after(common_bytes.as_slice(), "") {
+        Option.Some(c) => match resolve_path(gitdir.as_str(), c) {
+            Option.Some(p) => Option.Some(p),
+            Option.None => Option.Some(gitdir),
+        },
+        Option.None => Option.Some(gitdir),
+    }
+}
+
+/// `path` with a leading `~/` replaced by `home`.
+fn expand_home(bytes: [u8], start: usize, end: usize, home: str): Option<String> {
+    if end - start >= 2 && bytes[start] == 126 && bytes[start + 1] == 47 {
+        match line_text(bytes, start + 1, end) {
+            Option.Some(rest) => Option.Some(format("{}{}", home, rest)),
+            Option.None => Option.None,
+        }
+    } else {
+        line_text(bytes, start, end)
+    }
+}
+
+/// The `excludesFile` value of the `[core]` section in git config `config`, with `~/` expanded.
+fn excludes_file_in_config(config: [u8], home: str): Option<String> {
+    let len = config.len()
+    let mut in_core = false
+    let mut start: usize = 0
+    while start < len {
+        let mut end = start
+        while end < len && config[end] != 10 {
+            end += 1
+        }
+        let (s, e) = trim_range(config, start, end)
+        if e > s && config[s] == 91 {
+            in_core = eq_ci(config, s, e, "[core]")
+        } else if in_core {
+            let mut eq = s
+            while eq < e && config[eq] != 61 {
+                eq += 1
+            }
+            if eq < e {
+                let (ks, ke) = trim_range(config, s, eq)
+                if eq_ci(config, ks, ke, "excludesfile") {
+                    let (qs, qe) = trim_range(config, eq + 1, e)
+                    // A quoted value keeps its spaces; the quotes are not part of the path.
+                    let vs = if qe - qs >= 2 && config[qs] == 34 && config[qe - 1] == 34 { qs + 1 } else { qs }
+                    let ve = if qe - qs >= 2 && config[qs] == 34 && config[qe - 1] == 34 { qe - 1 } else { qe }
+                    if ve > vs {
+                        return expand_home(config, vs, ve, home)
+                    }
+                }
+            }
+        }
+        start = end + 1
+    }
+    Option.None
+}
+
+fn home_dir(): String {
+    match env.get("HOME") {
+        Option.Some(h) => h,
+        Option.None => match env.get("USERPROFILE") {
+            Option.Some(h) => h,
+            Option.None => String.new(),
+        },
+    }
+}
+
+/// The global ignore file: `core.excludesFile` when the repository config sets it, otherwise git's default of
+/// `$XDG_CONFIG_HOME/git/ignore` or `~/.config/git/ignore`.
+fn global_ignore_path(common: str, home: str): String {
+    let config = read_bytes(format("{}/config", common).as_str())
+    match excludes_file_in_config(config.as_slice(), home) {
+        Option.Some(p) => p,
+        Option.None => match env.get("XDG_CONFIG_HOME") {
+            Option.Some(x) => format("{}/git/ignore", x),
+            Option.None => format("{}/.config/git/ignore", home),
+        },
+    }
+}
+
+/// The path of `names[k..]` below the repository root, joined with `/`. `""` for the root itself.
+fn rel_of(names: &List<String>, k: usize): String {
+    let mut out = String.new()
+    let mut j = names.len()
+    while j > k {
+        j -= 1
+        if !out.is_empty() {
+            out.push('/')
+        }
+        out.push_str(names[j].as_str())
+    }
+    out
+}
+
+/// Ignore rules that apply to `target` from the git repository around it, and `target`'s path from the repository
+/// root. The rules come from the global ignore file, `.git/info/exclude`, and the `.gitignore`, `.ignore` and
+/// `.linesignore` files of every directory from the root down to `target`'s parent, in that order: later rules
+/// take precedence. `target`'s own ignore files are left to the walk. Outside a repository, or when `include_ignored`
+/// is set, there are no rules and the path is `""`.
+fn repo_ignore_rules(target: str, include_ignored: bool): (List<IgnoreRule>, String) {
+    let mut rules: List<IgnoreRule> = List.new()
+    if include_ignored {
+        return (rules, String.new())
+    }
+    let abs = match fs.canonicalize(target) {
+        Result.Ok(p) => p,
+        Result.Err(_) => return (rules, String.new()),
+    }
+
+    // Walk up to the nearest directory with a `.git`. chain[i] is a directory and names[i] its last component.
+    let mut chain: List<String> = List.new()
+    let mut names: List<String> = List.new()
+    let mut cur = Path.new(abs.as_str())
+    let mut found = false
+    loop {
+        chain.push(cur.to_string())
+        if cur.join(".git").exists() {
+            found = true
+            break
+        }
+        let parent = match cur.parent() {
+            Option.Some(p) => p,
+            Option.None => break,
+        }
+        match cur.file_name() {
+            Option.Some(name) => names.push(name),
+            Option.None => break,
+        }
+        cur = parent
+    }
+    if !found {
+        return (rules, String.new())
+    }
+
+    let root = chain.len() - 1
+    if let Option.Some(common) = git_common_dir(chain[root].as_str()) {
+        let home = home_dir()
+        add_ignore_file(&mut rules, global_ignore_path(common.as_str(), home.as_str()).as_str(), "")
+        add_ignore_file(&mut rules, format("{}/info/exclude", common).as_str(), "")
+    }
+
+    let mut k = root
+    while k >= 1 {
+        let base = rel_of(&names, k)
+        add_ignore_file(&mut rules, format("{}/.gitignore", chain[k]).as_str(), base.as_str())
+        add_ignore_file(&mut rules, format("{}/.ignore", chain[k]).as_str(), base.as_str())
+        add_ignore_file(&mut rules, format("{}/.linesignore", chain[k]).as_str(), base.as_str())
+        k -= 1
+    }
+
+    (rules, rel_of(&names, 0))
+}
+
+test "value_after reads the value of a key, ignoring case and blanks" {
+    assert_eq(value_after("  gitdir:  ../x \n".as_bytes(), "gitdir:").unwrap().as_str(), "../x")?
+    assert(value_after("other: y\n".as_bytes(), "gitdir:").is_none())?
+    assert_eq(value_after("../..\n".as_bytes(), "").unwrap().as_str(), "../..")?
+}
+
+test "excludes_file_in_config reads core.excludesFile and expands ~" {
+    let config = "[user]\n\tname = x\n[core]\n\texcludesFile = ~/my ignore\n".as_bytes()
+    assert_eq(excludes_file_in_config(config, "/home/u").unwrap().as_str(), "/home/u/my ignore")?
+    let quoted = "[CORE]\nexcludesfile = \"/abs/x\"\n".as_bytes()
+    assert_eq(excludes_file_in_config(quoted, "/home/u").unwrap().as_str(), "/abs/x")?
+    assert(excludes_file_in_config("[core]\nautocrlf = true\n".as_bytes(), "/h").is_none())?
+}
+
+test "rel_of joins the names below the root" {
+    let mut names: List<String> = List.new()
+    names.push(String.from("c"))
+    names.push(String.from("b"))
+    names.push(String.from("a"))
+    assert_eq(rel_of(&names, 0).as_str(), "a/b/c")?
+    assert_eq(rel_of(&names, 2).as_str(), "a")?
+    assert_eq(rel_of(&names, 3).as_str(), "")?
+}
+
 fn glob_str(p: str, t: str): bool {
     glob_match(p.as_bytes(), 0, t.as_bytes(), 0)
 }

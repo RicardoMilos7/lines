@@ -11,6 +11,14 @@ struct LangSpec {
     ml_quote: String,
     /// Rust-style `r#"..."#` raw strings.
     raw_strings: bool,
+    /// Block delimiters open a string when code comes before them on the line (Python `x = """`), and a comment
+    /// (docstring) only at the start of a line.
+    block_strings: bool,
+    /// Line-comment prefixes that start a doc comment (`///`, `//!`). Empty for none.
+    doc_line: String,
+    doc_line2: String,
+    /// Block-comment prefix that starts a doc comment (`/**`, Python `"""`). Empty for none.
+    doc_block: String,
 }
 
 LangSpec {
@@ -24,21 +32,6 @@ LangSpec {
         string_quotes: bool,
         single_quotes: bool,
     ): LangSpec {
-        LangSpec.full(name, line_comment, line_comment2, block_start, block_end, nested_comments, string_quotes, single_quotes, "", false)
-    }
-
-    fn full(
-        name: str,
-        line_comment: str,
-        line_comment2: str,
-        block_start: str,
-        block_end: str,
-        nested_comments: bool,
-        string_quotes: bool,
-        single_quotes: bool,
-        ml_quote: str,
-        raw_strings: bool,
-    ): LangSpec {
         LangSpec {
             name: String.from(name),
             line_comment: String.from(line_comment),
@@ -48,39 +41,62 @@ LangSpec {
             nested_comments: nested_comments,
             string_quotes: string_quotes,
             single_quotes: single_quotes,
-            ml_quote: String.from(ml_quote),
-            raw_strings: raw_strings,
+            ml_quote: String.new(),
+            raw_strings: false,
+            block_strings: false,
+            doc_line: String.new(),
+            doc_line2: String.new(),
+            doc_block: String.new(),
         }
     }
 }
 
+/// C-family languages: `//` and `/* */` comments. `///`, `//!` and `/**` start doc comments.
 fn c_style(name: str, nested: bool, single_quotes: bool): LangSpec {
-    LangSpec.new(name, "//", "", "/*", "*/", nested, true, single_quotes)
+    let mut spec = LangSpec.new(name, "//", "", "/*", "*/", nested, true, single_quotes)
+    spec.doc_line = String.from("///")
+    spec.doc_line2 = String.from("//!")
+    spec.doc_block = String.from("/**")
+    spec
 }
 
 /// JavaScript and TypeScript: `//` and `/* */` comments, with multi-line template literals.
 fn template_style(name: str, single_quotes: bool): LangSpec {
-    LangSpec.full(name, "//", "", "/*", "*/", false, true, single_quotes, "`", false)
+    let mut spec = c_style(name, false, single_quotes)
+    spec.ml_quote = String.from("`")
+    spec
 }
 
 /// Kotlin, Scala and Swift: `"""` strings that span lines.
 fn triple_quote_style(name: str, nested: bool): LangSpec {
-    LangSpec.full(name, "//", "", "/*", "*/", nested, true, false, "\"\"\"", false)
+    let mut spec = c_style(name, nested, false)
+    spec.ml_quote = String.from("\"\"\"")
+    spec
 }
 
 /// Rust: nested block comments, multi-line `"..."` strings and `r#"..."#` raw strings.
 fn rust_style(): LangSpec {
-    LangSpec.full("Rust", "//", "", "/*", "*/", true, true, false, "\"", true)
+    let mut spec = c_style("Rust", true, false)
+    spec.ml_quote = String.from("\"")
+    spec.raw_strings = true
+    spec
 }
 
 /// Go: `"..."` strings and multi-line backtick raw strings.
 fn go_style(): LangSpec {
-    LangSpec.full("Go", "//", "", "/*", "*/", false, true, false, "`", false)
+    let mut spec = c_style("Go", false, false)
+    spec.ml_quote = String.from("`")
+    spec
 }
 
-/// Python: `#` comments, `"""` blocks (docstrings are counted as comments) and multi-line `'''` strings.
+/// Python: `#` comments, `"""` blocks and multi-line `'''` strings. A `"""` block at the start of a line is a
+/// docstring and counts as a comment (and as a doc comment); after code on the same line it is a string.
 fn python_style(): LangSpec {
-    LangSpec.full("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true, "'''", false)
+    let mut spec = LangSpec.new("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true)
+    spec.ml_quote = String.from("'''")
+    spec.block_strings = true
+    spec.doc_block = String.from("\"\"\"")
+    spec
 }
 
 fn hash_style(name: str, single_quotes: bool): LangSpec {

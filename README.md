@@ -7,8 +7,9 @@ A fast command-line code counter across programming languages (including [Burdin
 - Counts files, total lines, code lines, comment lines, and blank lines per language
 - Supports single-line comments, block comments, and nested block comments (e.g. Burdin, Rust)
 - Tracks strings that span lines: Rust raw strings (`r#"..."#`), multi-line string literals (JS/TS/Go template and raw strings, Python `'''`, Kotlin/Scala/Swift `"""`), and strings continued with a trailing backslash
+- Counts doc comments (`///`, `//!`, `/** */`, Python docstrings) and shows them in their own column with `--docs`
 - Detects languages by filename, file extension, and shebang (`#!`)
-- Respects `.gitignore`, `.ignore`, and `.linesignore` rules in every directory it walks
+- Respects `.gitignore`, `.ignore`, and `.linesignore` rules in every directory it walks. Inside a git repository it also applies the rules of the enclosing directories, `.git/info/exclude`, and the global ignore file (`core.excludesFile`, or git's default `~/.config/git/ignore`)
 - Safely skips binary files (any file containing a NUL byte) and common ignored/build directories (`.git`, `target`, `node_modules`, etc.)
 
 ## Installation
@@ -45,6 +46,7 @@ lines [PATH] [OPTIONS]
 ### Options
 
 - `-f`, `--files`: Show per-file line counts
+- `--docs`: Show doc comments in a separate column (they are still counted as comments)
 - `-a`, `--all`, `--hidden`: Include ignored files and directories (`.gitignore` / `.ignore` / `.linesignore` rules, plus `target`, `.git`, `node_modules`, etc.)
 - `-h`, `--help`: Print the help message
 

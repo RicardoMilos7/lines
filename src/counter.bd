@@ -1,9 +1,12 @@
-use lang.LangSpec
+use lang.{LangSpec, c_style, python_style, rust_style, template_style}
 
 struct FileStats {
     lines: usize,
     code: usize,
+    /// Comment lines, including the doc comments counted in `docs`.
     comments: usize,
+    /// Comment lines that are doc comments (`///`, `//!`, `/** */`, Python docstrings).
+    docs: usize,
     blanks: usize,
 }
 
@@ -13,6 +16,7 @@ FileStats {
             lines: 0,
             code: 0,
             comments: 0,
+            docs: 0,
             blanks: 0,
         }
     }
@@ -22,6 +26,7 @@ FileStats {
             lines: self.lines,
             code: self.code,
             comments: self.comments,
+            docs: self.docs,
             blanks: self.blanks,
         }
     }
@@ -30,6 +35,7 @@ FileStats {
         self.lines += other.lines
         self.code += other.code
         self.comments += other.comments
+        self.docs += other.docs
         self.blanks += other.blanks
     }
 }
@@ -44,6 +50,8 @@ priv const MODE_SINGLE: u8 = 2
 priv const MODE_MULTILINE: u8 = 3
 /// Rust `r#"..."#`: no escapes, ends at a quote followed by the same number of `#`.
 priv const MODE_RAW: u8 = 4
+/// A block-delimited string after code (Python `x = """..."""`): ends at the spec's block end, with escapes.
+priv const MODE_BLOCK_STRING: u8 = 5
 
 /// Whether `needle` occurs in `bytes` starting at `pos` and ending before `end`. The first byte is compared before
 /// the rest, so most positions are rejected with one comparison.
@@ -133,6 +141,19 @@ fn char_literal_len(content: [u8], i: usize, end: usize): usize {
     0
 }
 
+/// Whether the comment marker at `i` starts a doc comment. The marker must be followed by something other than `/`
+/// or `*`, so `////`, `/**/` and `/***` are not doc comments. A marker at the end of the line counts.
+fn starts_doc(content: [u8], i: usize, end: usize, marker: [u8]): bool {
+    if !match_at(content, i, end, marker) {
+        return false
+    }
+    let after = i + marker.len()
+    if after >= end {
+        return true
+    }
+    content[after] != 47 && content[after] != 42
+}
+
 /// Classifies every line of `content` as code, comment or blank in one pass over the bytes. Lines are split on
 /// `\n` exactly like `str::lines` (a trailing newline does not start an extra line). The scan works on raw bytes:
 /// every delimiter is ASCII, and UTF-8 multibyte sequences never contain ASCII bytes, so no UTF-8 decoding is needed.
@@ -142,6 +163,8 @@ fn char_literal_len(content: [u8], i: usize, end: usize): usize {
 fn count_lines(content: [u8], spec: &LangSpec): FileStats {
     let mut stats = FileStats.zero()
     let mut block_depth: usize = 0
+    // Whether the open block comment is a doc comment, so its continuation lines count as docs too.
+    let mut block_is_doc = false
     let mut mode: u8 = MODE_NONE
     let mut raw_hashes: usize = 0
 
@@ -150,6 +173,9 @@ fn count_lines(content: [u8], spec: &LangSpec): FileStats {
     let b_start = spec.block_start.as_bytes()
     let b_end = spec.block_end.as_bytes()
     let ml = spec.ml_quote.as_bytes()
+    let doc1 = spec.doc_line.as_bytes()
+    let doc2 = spec.doc_line2.as_bytes()
+    let doc_block = spec.doc_block.as_bytes()
 
     let len = content.len()
     let mut start: usize = 0
@@ -172,6 +198,8 @@ fn count_lines(content: [u8], spec: &LangSpec): FileStats {
             continue
         }
 
+        let in_doc_block = block_depth > 0 && block_is_doc
+        let mut doc_seen = false
         let mut i = start
         let mut has_code = mode != MODE_NONE
         // Set when a string's last byte on this line is a backslash, so the string goes on to the next line.
@@ -181,6 +209,9 @@ fn count_lines(content: [u8], spec: &LangSpec): FileStats {
             if block_depth > 0 {
                 if match_at(content, i, end, b_end) {
                     block_depth -= 1
+                    if block_depth == 0 {
+                        block_is_doc = false
+                    }
                     i += b_end.len()
                     continue
                 }
@@ -225,6 +256,20 @@ fn count_lines(content: [u8], spec: &LangSpec): FileStats {
                 continue
             }
 
+            if mode == MODE_BLOCK_STRING {
+                if content[i] == 92 {
+                    i += 2
+                    continue
+                }
+                if match_at(content, i, end, b_end) {
+                    mode = MODE_NONE
+                    i += b_end.len()
+                    continue
+                }
+                i += 1
+                continue
+            }
+
             if mode == MODE_RAW {
                 if content[i] == 34 && raw_closes(content, i, end, raw_hashes) {
                     mode = MODE_NONE
@@ -242,10 +287,23 @@ fn count_lines(content: [u8], spec: &LangSpec): FileStats {
             }
 
             if match_at(content, i, end, lc1) || match_at(content, i, end, lc2) {
+                if starts_doc(content, i, end, doc1) || starts_doc(content, i, end, doc2) {
+                    doc_seen = true
+                }
                 break
             }
 
             if match_at(content, i, end, b_start) {
+                if spec.block_strings && has_code {
+                    has_code = true
+                    mode = MODE_BLOCK_STRING
+                    i += b_start.len()
+                    continue
+                }
+                if block_depth == 0 && starts_doc(content, i, end, doc_block) {
+                    block_is_doc = true
+                    doc_seen = true
+                }
                 block_depth += 1
                 i += b_start.len()
                 continue
@@ -307,6 +365,9 @@ fn count_lines(content: [u8], spec: &LangSpec): FileStats {
             stats.code += 1
         } else {
             stats.comments += 1
+            if doc_seen || in_doc_block {
+                stats.docs += 1
+            }
         }
         start = end + 1
     }
@@ -325,13 +386,23 @@ test "count burdin code comments blanks and nested block comments" {
 }
 
 test "count python comments and docstrings" {
-    let spec = LangSpec.new("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true)
+    let spec = python_style()
     let src = "# comment\n\"\"\"\ndocstring line\n\nend\n\"\"\"\nx = 1  # trailing\n"
     let s = count_lines(src.as_bytes(), &spec)
     assert_eq(s.lines, 7)?
     assert_eq(s.blanks, 1)?
     assert_eq(s.comments, 5)?
     assert_eq(s.code, 1)?
+    assert_eq(s.docs, 4)?
+}
+
+test "count python triple-quoted strings after code as code" {
+    let spec = python_style()
+    let s = count_lines("x = \"\"\"a\nb\n\"\"\"\n# c\n".as_bytes(), &spec)
+    assert_eq(s.lines, 4)?
+    assert_eq(s.code, 3)?
+    assert_eq(s.comments, 1)?
+    assert_eq(s.docs, 0)?
 }
 
 test "count html block comments and code" {
@@ -417,7 +488,7 @@ test "count_lines does not treat Rust lifetimes as string quotes" {
 }
 
 test "count_lines keeps Rust raw strings open across lines" {
-    let spec = LangSpec.full("Rust", "//", "", "/*", "*/", true, true, false, "\"", true)
+    let spec = rust_style()
     let s = count_lines("let s = r#\"first\n// not a comment\nlast\"#\nlet c = '\"'\n// real comment\n".as_bytes(), &spec)
     assert_eq(s.lines, 5)?
     assert_eq(s.code, 4)?
@@ -425,7 +496,7 @@ test "count_lines keeps Rust raw strings open across lines" {
 }
 
 test "count_lines keeps a Rust plain string that spans lines open" {
-    let spec = LangSpec.full("Rust", "//", "", "/*", "*/", true, true, false, "\"", true)
+    let spec = rust_style()
     let s = count_lines("let s = \"a\nb // x\"\n// c\n".as_bytes(), &spec)
     assert_eq(s.lines, 3)?
     assert_eq(s.code, 2)?
@@ -433,7 +504,7 @@ test "count_lines keeps a Rust plain string that spans lines open" {
 }
 
 test "count_lines keeps JS template literals open across lines" {
-    let spec = LangSpec.full("JavaScript", "//", "", "/*", "*/", false, true, true, "`", false)
+    let spec = template_style("JavaScript", true)
     let s = count_lines("const s = `a\n// b\n\n`\n// c\n".as_bytes(), &spec)
     assert_eq(s.lines, 5)?
     assert_eq(s.code, 4)?
@@ -441,9 +512,26 @@ test "count_lines keeps JS template literals open across lines" {
 }
 
 test "count_lines keeps Python triple-quoted strings open across lines" {
-    let spec = LangSpec.full("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true, "'''", false)
+    let spec = python_style()
     let s = count_lines("x = '''doc\n# not comment\n'''\n# real\n".as_bytes(), &spec)
     assert_eq(s.lines, 4)?
     assert_eq(s.code, 3)?
     assert_eq(s.comments, 1)?
+}
+
+test "count_lines counts doc comments, including the lines of a doc block" {
+    let spec = rust_style()
+    let s = count_lines("/// doc\n// plain\n/** block\n * more\n */\nfn x() {{}}\n".as_bytes(), &spec)
+    assert_eq(s.lines, 6)?
+    assert_eq(s.code, 1)?
+    assert_eq(s.comments, 5)?
+    assert_eq(s.docs, 4)?
+}
+
+test "count_lines does not count /**/ or //// as doc comments" {
+    let spec = c_style("C", false, false)
+    let s = count_lines("/**/ x\n/**/\n//// not doc\n".as_bytes(), &spec)
+    assert_eq(s.code, 1)?
+    assert_eq(s.comments, 2)?
+    assert_eq(s.docs, 0)?
 }
