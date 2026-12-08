@@ -17,7 +17,7 @@ FileStats {
         }
     }
 
-    fn clone(self): FileStats {
+    fn clone(&self): FileStats {
         FileStats {
             lines: self.lines,
             code: self.code,
@@ -26,7 +26,7 @@ FileStats {
         }
     }
 
-    fn add(mut self, other: FileStats) {
+    fn add(&mut self, other: FileStats) {
         self.lines += other.lines
         self.code += other.code
         self.comments += other.comments
