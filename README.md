@@ -7,7 +7,7 @@ A fast command-line code counter across programming languages (including [Burdin
 - Counts files, total lines, code lines, comment lines, and blank lines per language
 - Supports single-line comments, block comments, and nested block comments (e.g. Burdin, Rust)
 - Detects languages by filename, file extension, and shebang (`#!`)
-- Safely skips binary, non-UTF-8, and common ignored/build directories (`.git`, `target`, `node_modules`, etc.)
+- Safely skips binary files (any file containing a NUL byte) and common ignored/build directories (`.git`, `target`, `node_modules`, etc.)
 
 ## Installation
 
