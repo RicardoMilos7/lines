@@ -30,8 +30,38 @@ Requires the [Burdin](https://github.com/RicardoMilos7/burdin) toolchain:
 ```sh
 git clone https://github.com/RicardoMilos7/lines.git
 cd lines
+```
+
+Or install straight from GitHub with the Burdin toolchain, without cloning (builds in release mode into `$BURDIN_HOME/bin` and adds it to your `PATH`):
+
+```sh
+burdin install --git https://github.com/RicardoMilos7/lines.git
+```
+
+To install from a local checkout instead:
+
+```sh
+burdin install --path .
+```
+
+Or build the binary and copy it yourself:
+
+```sh
 burdin build --release
 install -m 755 ./lines ~/.local/bin/lines
+```
+
+### Development Workflow
+
+Before committing, check and test the code, then install and publish the change:
+
+```sh
+burdin check
+burdin test
+burdin install --path . --force   # reinstall the local build
+git add -A
+git commit -m "Describe the change"
+git push
 ```
 
 ## Usage
