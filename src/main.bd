@@ -12,7 +12,7 @@ priv const SHEBANG_PROBE_BYTES: usize = 256
 
 /// The version printed by `--version`. Keep it equal to `version` in `burdin.toml`: Burdin has no way to embed the
 /// manifest at compile time, and tests run outside the package directory, so nothing checks it automatically.
-const VERSION: str = "0.1.0"
+const VERSION: str = "0.2.0"
 
 /// A directory waiting to be listed. `path` is how it is reached (through a symlink when following), `rel` its path
 /// from the repository root (`""` for the root) and `sub` its path from the scan target. `rules` are the ignore
