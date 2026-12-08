@@ -1,3 +1,5 @@
+use args.{Args, split_args}
+use args.derives.{Arg, Command, Positional}
 use counter.{FileStats, count_lines}
 use lang.{detect_by_shebang, detect_language_from_path}
 
@@ -13,49 +15,16 @@ struct FileRow {
     stats: FileStats,
 }
 
-struct Options {
-    target: String,
-    include_ignored: bool,
-    show_files: bool,
-    show_help: bool,
-}
-
-fn parse_args(args: [String]): Options {
-    let mut opts = Options {
-        target: String.from("."),
-        include_ignored: false,
-        show_files: false,
-        show_help: false,
-    }
-    let mut saw_target = false
-    let mut i: usize = 1
-    while i < args.len() {
-        let arg = args[i].as_str()
-        match arg {
-            "-h" | "--help" => opts.show_help = true,
-            "-a" | "--all" | "--hidden" => opts.include_ignored = true,
-            "-f" | "--files" => opts.show_files = true,
-            _ => {
-                if !saw_target && !arg.starts_with("-") {
-                    opts.target = args[i].clone()
-                    saw_target = true
-                }
-            }
-        }
-        i += 1
-    }
-    opts
-}
-
-fn print_help() {
-    println("lines - Count lines of code across languages (including Burdin)")
-    println("")
-    println("Usage: lines [PATH] [OPTIONS]")
-    println("")
-    println("Options:")
-    println("  -f, --files     Show per-file line counts")
-    println("  -a, --all       Include ignored/hidden directories (target, .git, node_modules, ...)")
-    println("  -h, --help      Print this help message")
+#[Command(name: "lines", about: "Count lines of code across languages (including Burdin)")]
+struct Cli: Deserialize, Args {
+    #[Arg(short: 'f', long: "files", help: "Show per-file line counts")]
+    show_files: bool
+    #[Arg(short: 'a', long: "all", help: "Include ignored/hidden directories (target, .git, node_modules, ...)")]
+    include_ignored: bool
+    #[Arg(long: "hidden", hidden: true)]
+    hidden: bool
+    #[Positional]
+    targets: List<String>
 }
 
 fn is_ignored_name(name: str): bool {
@@ -295,22 +264,25 @@ fn print_row(name: str, files: usize, stats: FileStats) {
 }
 
 fn main() {
-    let args = args()
-    let opts = parse_args(args.as_slice())
+    // Prints help/usage errors and exits on its own.
+    let cli = Cli.parse_env()
 
-    if opts.show_help {
-        print_help()
-        return
+    let target = if cli.targets.is_empty() {
+        String.from(".")
+    } else {
+        cli.targets[0].clone()
     }
+    let include_ignored = cli.include_ignored || cli.hidden
+    let show_files = cli.show_files
 
-    let root = Path.new(opts.target.as_str())
+    let root = Path.new(target.as_str())
     if !root.exists() {
-        eprintln("error: path does not exist: {}", opts.target)
+        eprintln("error: path does not exist: {}", target)
         return
     }
 
     let mut files: List<String> = List.new()
-    collect_files(root, opts.include_ignored, &mut files)
+    collect_files(root, include_ignored, &mut files)
 
     let file_rows = files.par_iter().filter_map(|p| count_file(p.as_str())).collect()
 
@@ -319,7 +291,7 @@ fn main() {
         return
     }
 
-    if opts.show_files {
+    if show_files {
         println("")
         for row in file_rows.iter() {
             println(
@@ -378,6 +350,37 @@ fn main() {
     print_separator()
     print_row("Total", total_files, total_stats)
     print_separator()
+}
+
+test "cli parses flags and a target" {
+    let cli = Cli.try_parse(&split_args("-f -a src"))?
+    assert(cli.show_files)?
+    assert(cli.include_ignored)?
+    assert_eq(cli.targets.len(), 1)?
+    assert_eq(cli.targets[0].as_str(), "src")?
+}
+
+test "cli defaults to no flags and no target" {
+    let cli = Cli.try_parse(&split_args(""))?
+    assert(!cli.show_files)?
+    assert(!cli.include_ignored)?
+    assert(cli.targets.is_empty())?
+}
+
+test "cli accepts the hidden alias for --all" {
+    let cli = Cli.try_parse(&split_args("--hidden"))?
+    assert(cli.hidden)?
+}
+
+test "cli rejects unknown options" {
+    assert(Cli.try_parse(&split_args("--bogus")).is_err())?
+}
+
+test "cli reports help as info" {
+    match Cli.try_parse(&split_args("--help")) {
+        Result.Err(e) => assert(e.is_info())?,
+        Result.Ok(_) => assert(false)?,
+    }
 }
 
 test "first_line_of handles multibyte utf8 and single line" {
