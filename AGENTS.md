@@ -6,9 +6,13 @@ Guidelines for AI agents working on `lines`.
 
 `lines` is a fast CLI code counter written in [Burdin](https://github.com/RicardoMilos7/burdin).
 
-- `src/main.bd` — CLI argument parsing, directory traversal, binary/UTF-8 filtering (`is_text_bytes`), `first_line_of`, and formatted table output.
+- `src/main.bd` — CLI argument parsing (`Cli`), directory traversal (`collect_files`, symlink following, `--max-depth`, `--exclude`), file filters (`--lang`, `--include-ext`, `--exclude-ext`), binary filtering (`has_nul`), and the `main` orchestration.
+- `src/report.bd` — Per-language summaries (`summarize`), sorting (`sort_rows`), `--top`, percentages and sizes, and every output format (`render`: table, json, csv, markdown, compact).
 - `src/lang.bd` — Language specifications (`LangSpec`) and detection by filename, extension, and shebang (`detect_language_from_path`, `detect_by_shebang`, `detect_language`).
 - `src/counter.bd` — Line classification (`count_lines`): total lines, code, comments (single-line, block, and nested block comments), and blanks.
+- `src/ignore.bd` — Gitignore-style rules (`.gitignore`, `.ignore`, `.linesignore`, git's global excludes) and glob matching.
+
+Burdin notes: string literals treat `{` and `}` as interpolation, so write `{{` and `}}` for literal braces. Burdin 0.6.0 leaks map keys discarded by `for (_, v) in map.into_iter()`; iterate with `.iter()` instead (see [burdin#1286](https://github.com/RicardoMilos7/burdin/issues/1286)). `VERSION` in `src/main.bd` must match `burdin.toml` by hand.
 
 ## Commands
 
