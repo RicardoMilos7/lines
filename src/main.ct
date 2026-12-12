@@ -1,5 +1,6 @@
 use std.io
 use std.process
+use std.thread
 
 use args.{Args, split_args}
 use args.derives.{Arg, Command, Positional}
@@ -173,7 +174,7 @@ fn first_line_text(bytes: [u8]): Option<String> {
     }
 }
 
-fn spec_from_first_line(bytes: [u8]): Option<LangSpec> {
+fn spec_from_first_line(bytes: [u8]): Option<LangSpec<str>> {
     match first_line_text(bytes) {
         Option.Some(line) => detect_by_shebang(line.as_str()),
         Option.None => Option.None,
@@ -196,7 +197,7 @@ fn read_head(path_str: str, max: usize): Option<List<u8>> {
 /// Detects the language of an extensionless file from its shebang. Only the first `SHEBANG_PROBE_BYTES` are read,
 /// so binaries, lock files and other non-script files cost one small read instead of a full read. The whole file
 /// is read only when the shebang line itself is longer than the probe.
-fn detect_from_shebang_file(path_str: str): Option<LangSpec> {
+fn detect_from_shebang_file(path_str: str): Option<LangSpec<str>> {
     let head = match read_head(path_str, SHEBANG_PROBE_BYTES) {
         Option.Some(h) => h,
         Option.None => return Option.None,
@@ -426,33 +427,37 @@ fn count_file(path_str: String, filter: &Filter): Option<FileRow> {
     if !ext_allowed(path_str.as_str(), filter) {
         return Option.None
     }
-    let spec = match detect_language_from_path(Path.new(path_str.as_str())) {
-        Option.Some(s) => s,
-        Option.None => match detect_from_shebang_file(path_str.as_str()) {
+    // The spec is a view (`LangSpec<str>`): materialize everything owned while it is live, in its own scope, so
+    // the borrow of `path_str` it may derive from ends before `path_str` moves into the row below.
+    let (stats, lang_name, byte_len) = {
+        let spec = match detect_language_from_path(Path.new(path_str.as_str())) {
             Option.Some(s) => s,
-            Option.None => return Option.None,
+            Option.None => match detect_from_shebang_file(path_str.as_str()) {
+                Option.Some(s) => s,
+                Option.None => return Option.None,
+            }
         }
-    }
 
-    if !filter.langs.is_empty() && !contains_str(&filter.langs, spec.name.as_str().to_ascii_lowercase().as_str()) {
-        return Option.None
-    }
+        if !filter.langs.is_empty() && !contains_str(&filter.langs, spec.name.to_ascii_lowercase().as_str()) {
+            return Option.None
+        }
 
-    let content = match read(path_str.as_str()) {
-        Result.Ok(bytes) => bytes,
-        Result.Err(_) => return Option.None,
-    }
+        let content = match read(path_str.as_str()) {
+            Result.Ok(bytes) => bytes,
+            Result.Err(_) => return Option.None,
+        }
 
-    if has_nul(content.as_slice()) {
-        return Option.None
-    }
+        if has_nul(content.as_slice()) {
+            return Option.None
+        }
 
-    let stats = count_lines(content.as_slice(), &spec)
+        (count_lines(content.as_slice(), &spec), spec.name.to_string(), content.len())
+    }
     Option.Some(FileRow {
         path: path_str,
-        lang: spec.name,
+        lang: lang_name,
         stats: stats,
-        bytes: content.len(),
+        bytes: byte_len,
     })
 }
 
@@ -631,6 +636,61 @@ fn build_options(cli: &Cli): Result<Options, String> {
     })
 }
 
+/// Counts files on OS threads, one contiguous chunk each. File reads inside a task go through the reactor's
+/// `offload` helper pool (~100 µs round trip per syscall, 4 helpers), while on a plain thread they run inline —
+/// so for IO-heavy counting, threads beat `par_into_iter` the same way scoped threads do in the Rust port.
+fn count_files_threaded(files: List<String>, filter: &Filter): List<FileRow> {
+    let workers: usize = 16
+    if files.len() < 64 {
+        let mut rows: List<FileRow> = List.new()
+        for p in files.into_iter() {
+            match count_file(p, filter) {
+                Option.Some(r) => rows.push(r),
+                Option.None => {}
+            }
+        }
+        return rows
+    }
+    let chunk_size: usize = (files.len() + workers - 1) / workers
+    let mut handles: List<Thread<List<FileRow>>> = List.new()
+    let mut start: usize = 0
+    while start < files.len() {
+        let mut end = start + chunk_size
+        if end > files.len() {
+            end = files.len()
+        }
+        let mut chunk: List<String> = List.new()
+        let mut i = start
+        while i < end {
+            chunk.push(files[i].clone())
+            i += 1
+        }
+        let owned_filter = Filter {
+            langs: filter.langs.clone(),
+            include_ext: filter.include_ext.clone(),
+            exclude_ext: filter.exclude_ext.clone(),
+        }
+        handles.push(thread.spawn(|| {
+                let mut rows: List<FileRow> = List.new()
+                for p in chunk.into_iter() {
+                    match count_file(p, &owned_filter) {
+                        Option.Some(r) => rows.push(r),
+                        Option.None => {}
+                    }
+                }
+                rows
+            }))
+        start = end
+    }
+    let mut out: List<FileRow> = List.new()
+    for h in handles.into_iter() {
+        for r in h.join().into_iter() {
+            out.push(r)
+        }
+    }
+    out
+}
+
 fn main() {
     // Prints help/usage errors and exits on its own.
     let cli = Cli.parse_env()
@@ -691,9 +751,8 @@ fn main() {
         files = unique
     }
 
-    // `par_into_iter` hands each path over by value, so the rows reuse the path strings without copying them.
     let filter = &opts.filter
-    let file_rows: List<FileRow> = files.par_into_iter().filter_map(|p| count_file(p, filter)).collect()
+    let file_rows: List<FileRow> = count_files_threaded(files, filter)
 
     let quiet = opts.view.quiet
     let text_format = opts.format == Format.Table || opts.format == Format.Markdown || opts.format == Format.Compact
