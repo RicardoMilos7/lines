@@ -1,11 +1,11 @@
 # lines
 
-A fast command-line code counter across programming languages (including [Burdin](https://github.com/RicardoMilos7/burdin)), written in Burdin.
+A fast command-line code counter across programming languages (including [Carrot](https://github.com/RicardoMilos7/carrot)), written in Carrot.
 
 ## Features
 
 - Counts files, total lines, code lines, comment lines, and blank lines per language
-- Supports single-line comments, block comments, and nested block comments (e.g. Burdin, Rust)
+- Supports single-line comments, block comments, and nested block comments (e.g. Carrot, Rust)
 - Tracks strings that span lines: Rust raw strings (`r#"..."#`), multi-line string literals (JS/TS/Go template and raw strings, Python `'''`, Kotlin/Scala/Swift `"""`), and strings continued with a trailing backslash
 - Counts doc comments (`///`, `//!`, `/** */`, Python docstrings) and shows them in their own column with `--docs`
 - Detects languages by filename, file extension, and shebang (`#!`)
@@ -28,29 +28,29 @@ irm https://raw.githubusercontent.com/RicardoMilos7/lines/main/install.ps1 | iex
 
 ### From Source
 
-Requires the [Burdin](https://github.com/RicardoMilos7/burdin) toolchain:
+Requires the [Carrot](https://github.com/RicardoMilos7/carrot) toolchain:
 
 ```sh
 git clone https://github.com/RicardoMilos7/lines.git
 cd lines
 ```
 
-Or install straight from GitHub with the Burdin toolchain, without cloning (builds in release mode into `$BURDIN_HOME/bin` and adds it to your `PATH`):
+Or install straight from GitHub with the Carrot toolchain, without cloning (builds in release mode into `$CARROT_HOME/bin` and adds it to your `PATH`):
 
 ```sh
-burdin install --git https://github.com/RicardoMilos7/lines.git
+carrot install --git https://github.com/RicardoMilos7/lines.git
 ```
 
 To install from a local checkout instead:
 
 ```sh
-burdin install --path .
+carrot install --path .
 ```
 
 Or build the binary and copy it yourself:
 
 ```sh
-burdin build --release
+carrot build --release
 install -m 755 ./lines ~/.local/bin/lines
 ```
 
@@ -59,9 +59,9 @@ install -m 755 ./lines ~/.local/bin/lines
 Before committing, check and test the code, then install and publish the change:
 
 ```sh
-burdin check
-burdin test
-burdin install --path . --force   # reinstall the local build
+carrot check
+carrot test
+carrot install --path . --force   # reinstall the local build
 git add -A
 git commit -m "Describe the change"
 git push
@@ -94,7 +94,7 @@ Selecting files:
 - `-a`, `--all`, `--hidden`: Include ignored files and directories (`.gitignore` / `.ignore` / `.linesignore` rules, plus `target`, `.git`, `node_modules`, etc.)
 - `PATH...`: Count several paths at once; files reached twice are counted once
 - `--stdin`: Also read paths from stdin, one per line (e.g. `git ls-files | lines --stdin`)
-- `-l`, `--lang <LIST>`: Count only these languages, case-insensitive, comma-separated or repeated (e.g. `--lang rust,burdin`)
+- `-l`, `--lang <LIST>`: Count only these languages, case-insensitive, comma-separated or repeated (e.g. `--lang rust,carrot`)
 - `-e`, `--exclude <PATTERN>`: Skip files and directories matching a gitignore-style pattern, relative to each target (repeatable)
 - `--include-ext <LIST>` / `--exclude-ext <LIST>`: Keep or skip files with these extensions (e.g. `--include-ext rs,py`)
 - `--max-depth <N>`: List at most N directory levels below each target (the target's own files are level 1)
@@ -127,8 +127,8 @@ lines ~/Projects/my-app -f
 # Machine-readable summary of two directories, largest languages first
 lines src tests --json --top 5
 
-# Rust and Burdin only, skipping generated code, as a Markdown table with percentages
-lines . --lang rust,burdin --exclude 'generated/**' --md --percent
+# Rust and Carrot only, skipping generated code, as a Markdown table with percentages
+lines . --lang rust,carrot --exclude 'generated/**' --md --percent
 
 # Only the files git tracks
 git ls-files | lines --stdin --csv

@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Runs the given release build as a child process against small fixture trees created under the temp directory.
-    Works on Windows and Linux with PowerShell 7 (pwsh). Build the binary first with `burdin build --release`.
+    Works on Windows and Linux with PowerShell 7 (pwsh). Build the binary first with `carrot build --release`.
 
 .EXAMPLE
     pwsh -File tests/e2e.ps1 -Binary ./lines
@@ -184,8 +184,8 @@ Test-Case 'skips files that contain NUL bytes' {
     Assert-NotContains $r.Out 'blob.rs'
 }
 
-# On Windows, Burdin's fs.canonicalize and metadata do not resolve symlinks, so `lines -L` cannot follow them there.
-# Remove the skip once https://github.com/RicardoMilos7/burdin/issues/1289 is fixed.
+# On Windows, Carrot's fs.canonicalize and metadata do not resolve symlinks, so `lines -L` cannot follow them there.
+# Remove the skip once https://github.com/RicardoMilos7/carrot/issues/1289 is fixed.
 Test-Case 'follows symbolic links only with -L and counts a cycle once' -SkipOnWindows {
     $base = New-Scratch 'links'
     $tree = Join-Path $base 'tree'

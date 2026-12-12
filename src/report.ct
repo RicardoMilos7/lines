@@ -40,7 +40,7 @@ struct View {
 }
 
 /// The column that rows are ordered by.
-enum SortKey: Copy, Eq {
+enum SortKey : Copy, Eq {
     Code,
     Lines,
     Comments,
@@ -50,7 +50,7 @@ enum SortKey: Copy, Eq {
 }
 
 /// The output formats.
-enum Format: Copy, Eq {
+enum Format : Copy, Eq {
     Table,
     Json,
     Csv,
@@ -108,8 +108,8 @@ fn summarize(rows: &List<FileRow>): List<Row> {
     for row in rows.iter() {
         add_file_row(&row, &mut totals)
     }
-    // Workaround: `for (_, v) in totals.into_iter()` leaks the discarded keys in Burdin 0.6.0, so the map is read by
-    // reference and dropped normally. https://github.com/RicardoMilos7/burdin/issues/1286
+    // Workaround: `for (_, v) in totals.into_iter()` leaks the discarded keys in Carrot 0.6.0, so the map is read by
+    // reference and dropped normally. https://github.com/RicardoMilos7/carrot/issues/1286
     let mut out: List<Row> = List.new()
     for (_, summary) in totals.iter() {
         out.push(Row {
@@ -410,7 +410,13 @@ fn grid_line(cells: &List<String>, widths: &List<usize>): String {
 
 /// A plain-text grid: a header, a rule, the rows, and optionally a rule and a total row. With `view.quiet` only the
 /// rows are printed.
-fn grid_text(headers: &List<String>, body: &List<List<String>>, total: &List<String>, has_total: bool, view: &View): String {
+fn grid_text(
+    headers: &List<String>,
+    body: &List<List<String>>,
+    total: &List<String>,
+    has_total: bool,
+    view: &View,
+): String {
     let mut widths = column_widths(headers, body)
     if has_total {
         widen(&mut widths, total)
@@ -440,7 +446,14 @@ fn render_table(report: &Report, view: &View): String {
     if view.show_files {
         for group in report.groups.iter() {
             if !view.quiet {
-                push_line(&mut out, paint(format(" {} ({} files)", group.lang.name, group.lang.files).as_str(), "1;36", view.color).as_str())
+                push_line(
+                    &mut out,
+                    paint(
+                        format(" {} ({} files)", group.lang.name, group.lang.files).as_str(),
+                        "1;36",
+                        view.color,
+                    ).as_str(),
+                )
             }
             let headers = headers_for("File", false, view)
             let mut body: List<List<String>> = List.new()
@@ -524,7 +537,10 @@ fn render_markdown(report: &Report, view: &View): String {
     if view.show_files {
         for group in report.groups.iter() {
             push_line(&mut out, "")
-            push_line(&mut out, format("### {} ({} files)", md_cell(group.lang.name.as_str()), group.lang.files).as_str())
+            push_line(
+                &mut out,
+                format("### {} ({} files)", md_cell(group.lang.name.as_str()), group.lang.files).as_str(),
+            )
             push_line(&mut out, "")
             let file_headers = headers_for("File", false, view)
             let mut file_body: List<List<String>> = List.new()
@@ -627,11 +643,22 @@ fn render_csv(report: &Report, view: &View): String {
             push_line(&mut out, "kind,language,path,files,lines,code,comments,docs,blanks,bytes,percent")
         }
         for group in report.groups.iter() {
-            push_line(&mut out, format("language,{},,{}", csv_field(group.lang.name.as_str()), csv_values(&group.lang, grand)).as_str())
+            push_line(
+                &mut out,
+                format("language,{},,{}", csv_field(group.lang.name.as_str()), csv_values(&group.lang, grand)).as_str(),
+            )
         }
         for group in report.groups.iter() {
             for f in group.files.iter() {
-                push_line(&mut out, format("file,{},{},{}", csv_field(group.lang.name.as_str()), csv_field(f.name.as_str()), csv_values(&f, grand)).as_str())
+                push_line(
+                    &mut out,
+                    format(
+                        "file,{},{},{}",
+                        csv_field(group.lang.name.as_str()),
+                        csv_field(f.name.as_str()),
+                        csv_values(&f, grand),
+                    ).as_str(),
+                )
             }
         }
         if view.show_total {
@@ -642,7 +669,10 @@ fn render_csv(report: &Report, view: &View): String {
             push_line(&mut out, "language,files,lines,code,comments,docs,blanks,bytes,percent")
         }
         for group in report.groups.iter() {
-            push_line(&mut out, format("{},{}", csv_field(group.lang.name.as_str()), csv_values(&group.lang, grand)).as_str())
+            push_line(
+                &mut out,
+                format("{},{}", csv_field(group.lang.name.as_str()), csv_values(&group.lang, grand)).as_str(),
+            )
         }
         if view.show_total {
             push_line(&mut out, format("Total,{}", csv_values(&report.total, grand)).as_str())
@@ -805,9 +835,30 @@ test "percent and size text use exact one-decimal arithmetic" {
 
 test "sort orders by code descending and breaks ties by lines then name" {
     let mut rows: List<Row> = List.new()
-    rows.push(Row { name: String.from("b"), files: 1, stats: FileStats { lines: 5, code: 4, comments: 0, docs: 0, blanks: 1 }, bytes: 0 })
-    rows.push(Row { name: String.from("a"), files: 1, stats: FileStats { lines: 9, code: 4, comments: 0, docs: 0, blanks: 5 }, bytes: 0 })
-    rows.push(Row { name: String.from("c"), files: 1, stats: FileStats { lines: 1, code: 9, comments: 0, docs: 0, blanks: 0 }, bytes: 0 })
+    rows.push(
+        Row {
+            name: String.from("b"),
+            files: 1,
+            stats: FileStats { lines: 5, code: 4, comments: 0, docs: 0, blanks: 1 },
+            bytes: 0,
+        },
+    )
+    rows.push(
+        Row {
+            name: String.from("a"),
+            files: 1,
+            stats: FileStats { lines: 9, code: 4, comments: 0, docs: 0, blanks: 5 },
+            bytes: 0,
+        },
+    )
+    rows.push(
+        Row {
+            name: String.from("c"),
+            files: 1,
+            stats: FileStats { lines: 1, code: 9, comments: 0, docs: 0, blanks: 0 },
+            bytes: 0,
+        },
+    )
     sort_rows(&mut rows, SortKey.Code, false)
     assert_eq(rows[0].name.as_str(), "c")?
     assert_eq(rows[1].name.as_str(), "a")?
@@ -857,7 +908,10 @@ test "render_csv writes a header and one row per language" {
     let report = build_report(&list, SortKey.Code, false, 0, false)
     let view = plain_view(false)
     let text = render(Format.Csv, &report, &view)
-    assert_eq(text.as_str(), "language,files,lines,code,comments,docs,blanks,bytes,percent\nRust,1,10,8,0,0,2,100,100.0\nTotal,1,10,8,0,0,2,100,100.0\n")?
+    assert_eq(
+        text.as_str(),
+        "language,files,lines,code,comments,docs,blanks,bytes,percent\nRust,1,10,8,0,0,2,100,100.0\nTotal,1,10,8,0,0,2,100,100.0\n",
+    )?
 }
 
 test "render_json includes languages, total and file lists" {

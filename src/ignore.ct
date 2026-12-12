@@ -264,7 +264,11 @@ fn read_bytes(path: str): List<u8> {
 }
 
 fn lower_byte(b: u8): u8 {
-    if b >= 65 && b <= 90 { b + 32 } else { b }
+    if b >= 65 && b <= 90 {
+        b + 32
+    } else {
+        b
+    }
 }
 
 /// Whether `bytes[start..end]` equals `want`, ignoring ASCII case.
@@ -350,7 +354,7 @@ fn git_common_dir(root: str): Option<String> {
         Option.Some(g) => match resolve_path(root, g) {
             Option.Some(p) => p,
             Option.None => return Option.None,
-        },
+        }
         Option.None => return Option.None,
     }
 
@@ -359,7 +363,7 @@ fn git_common_dir(root: str): Option<String> {
         Option.Some(c) => match resolve_path(gitdir.as_str(), c) {
             Option.Some(p) => Option.Some(p),
             Option.None => Option.Some(gitdir),
-        },
+        }
         Option.None => Option.Some(gitdir),
     }
 }
@@ -418,7 +422,7 @@ fn home_dir(): String {
         Option.None => match env.get("USERPROFILE") {
             Option.Some(h) => h,
             Option.None => String.new(),
-        },
+        }
     }
 }
 
@@ -431,7 +435,7 @@ fn global_ignore_path(common: str, home: str): String {
         Option.None => match env.get("XDG_CONFIG_HOME") {
             Option.Some(x) => format("{}/git/ignore", x),
             Option.None => format("{}/.config/git/ignore", home),
-        },
+        }
     }
 }
 

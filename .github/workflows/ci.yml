@@ -13,24 +13,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Burdin
+      - name: Install Carrot
         env:
           GH_TOKEN: ${{ github.token }}
-          BURDIN_NO_MODIFY_PATH: "1"
+          CARROT_NO_MODIFY_PATH: "1"
         run: |
-          tag=$(gh release view -R RicardoMilos7/burdin --json tagName --jq '.tagName')
-          export BURDIN_VERSION="${tag#v}"
-          curl -fsSL https://raw.githubusercontent.com/RicardoMilos7/burdin/main/install.sh | sh
+          tag=$(gh release view -R RicardoMilos7/carrot --json tagName --jq '.tagName')
+          export CARROT_VERSION="${tag#v}"
+          curl -fsSL https://raw.githubusercontent.com/RicardoMilos7/carrot/main/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Check
-        run: burdin check
+        run: carrot check
 
       - name: Build release
-        run: burdin build --release
+        run: carrot build --release
 
       - name: Run tests
-        run: burdin test
+        run: carrot test
 
       - name: End-to-end tests
         run: pwsh -NoProfile -File tests/e2e.ps1 -Binary ./lines
