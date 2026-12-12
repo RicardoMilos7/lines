@@ -1,27 +1,27 @@
-struct LangSpec {
-    name: String,
-    line_comment: String,
-    line_comment2: String,
-    block_start: String,
-    block_end: String,
+struct LangSpec<S> {
+    name: S,
+    line_comment: S,
+    line_comment2: S,
+    block_start: S,
+    block_end: S,
     nested_comments: bool,
     string_quotes: bool,
     single_quotes: bool,
     /// Delimiter of strings that may span lines (JS template literals, Go raw strings, Python `'''`). Empty for none.
-    ml_quote: String,
+    ml_quote: S,
     /// Rust-style `r#"..."#` raw strings.
     raw_strings: bool,
     /// Block delimiters open a string when code comes before them on the line (Python `x = """`), and a comment
     /// (docstring) only at the start of a line.
     block_strings: bool,
     /// Line-comment prefixes that start a doc comment (`///`, `//!`). Empty for none.
-    doc_line: String,
-    doc_line2: String,
+    doc_line: S,
+    doc_line2: S,
     /// Block-comment prefix that starts a doc comment (`/**`, Python `"""`). Empty for none.
-    doc_block: String,
+    doc_block: S,
 }
 
-LangSpec {
+LangSpec<str> {
     fn new(
         name: str,
         line_comment: str,
@@ -31,141 +31,141 @@ LangSpec {
         nested_comments: bool,
         string_quotes: bool,
         single_quotes: bool,
-    ): LangSpec {
-        LangSpec {
-            name: String.from(name),
-            line_comment: String.from(line_comment),
-            line_comment2: String.from(line_comment2),
-            block_start: String.from(block_start),
-            block_end: String.from(block_end),
+    ): LangSpec<str> {
+        LangSpec<str> {
+            name: name,
+            line_comment: line_comment,
+            line_comment2: line_comment2,
+            block_start: block_start,
+            block_end: block_end,
             nested_comments: nested_comments,
             string_quotes: string_quotes,
             single_quotes: single_quotes,
-            ml_quote: String.new(),
+            ml_quote: "",
             raw_strings: false,
             block_strings: false,
-            doc_line: String.new(),
-            doc_line2: String.new(),
-            doc_block: String.new(),
+            doc_line: "",
+            doc_line2: "",
+            doc_block: "",
         }
     }
 }
 
 /// C-family languages: `//` and `/* */` comments. `///`, `//!` and `/**` start doc comments.
-fn c_style(name: str, nested: bool, single_quotes: bool): LangSpec {
-    let mut spec = LangSpec.new(name, "//", "", "/*", "*/", nested, true, single_quotes)
-    spec.doc_line = String.from("///")
-    spec.doc_line2 = String.from("//!")
-    spec.doc_block = String.from("/**")
+fn c_style(name: str, nested: bool, single_quotes: bool): LangSpec<str> {
+    let mut spec = LangSpec<str>.new(name, "//", "", "/*", "*/", nested, true, single_quotes)
+    spec.doc_line = "///"
+    spec.doc_line2 = "//!"
+    spec.doc_block = "/**"
     spec
 }
 
 /// JavaScript and TypeScript: `//` and `/* */` comments, with multi-line template literals.
-fn template_style(name: str, single_quotes: bool): LangSpec {
+fn template_style(name: str, single_quotes: bool): LangSpec<str> {
     let mut spec = c_style(name, false, single_quotes)
-    spec.ml_quote = String.from("`")
+    spec.ml_quote = "`"
     spec
 }
 
 /// Kotlin, Scala and Swift: `"""` strings that span lines.
-fn triple_quote_style(name: str, nested: bool): LangSpec {
+fn triple_quote_style(name: str, nested: bool): LangSpec<str> {
     let mut spec = c_style(name, nested, false)
-    spec.ml_quote = String.from("\"\"\"")
+    spec.ml_quote = "\"\"\""
     spec
 }
 
 /// Rust: nested block comments, multi-line `"..."` strings and `r#"..."#` raw strings.
-fn rust_style(): LangSpec {
+fn rust_style(): LangSpec<str> {
     let mut spec = c_style("Rust", true, false)
-    spec.ml_quote = String.from("\"")
+    spec.ml_quote = "\""
     spec.raw_strings = true
     spec
 }
 
 /// Go: `"..."` strings and multi-line backtick raw strings.
-fn go_style(): LangSpec {
+fn go_style(): LangSpec<str> {
     let mut spec = c_style("Go", false, false)
-    spec.ml_quote = String.from("`")
+    spec.ml_quote = "`"
     spec
 }
 
 /// Python: `#` comments, `"""` blocks and multi-line `'''` strings. A `"""` block at the start of a line is a
 /// docstring and counts as a comment (and as a doc comment); after code on the same line it is a string.
-fn python_style(): LangSpec {
-    let mut spec = LangSpec.new("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true)
-    spec.ml_quote = String.from("'''")
+fn python_style(): LangSpec<str> {
+    let mut spec = LangSpec<str>.new("Python", "#", "", "\"\"\"", "\"\"\"", false, true, true)
+    spec.ml_quote = "'''"
     spec.block_strings = true
-    spec.doc_block = String.from("\"\"\"")
+    spec.doc_block = "\"\"\""
     spec
 }
 
-fn hash_style(name: str, single_quotes: bool): LangSpec {
-    LangSpec.new(name, "#", "", "", "", false, true, single_quotes)
+fn hash_style(name: str, single_quotes: bool): LangSpec<str> {
+    LangSpec<str>.new(name, "#", "", "", "", false, true, single_quotes)
 }
 
-fn xml_style(name: str): LangSpec {
-    LangSpec.new(name, "", "", "<!--", "-->", false, true, true)
+fn xml_style(name: str): LangSpec<str> {
+    LangSpec<str>.new(name, "", "", "<!--", "-->", false, true, true)
 }
 
 /// Julia: `#` comments and nesting `#= =#` block comments.
-fn julia_style(): LangSpec {
-    LangSpec.new("Julia", "#", "", "#=", "=#", true, true, false)
+fn julia_style(): LangSpec<str> {
+    LangSpec<str>.new("Julia", "#", "", "#=", "=#", true, true, false)
 }
 
 /// PowerShell: `#` comments and `<# #>` block comments.
-fn powershell_style(): LangSpec {
-    LangSpec.new("PowerShell", "#", "", "<#", "#>", false, true, true)
+fn powershell_style(): LangSpec<str> {
+    LangSpec<str>.new("PowerShell", "#", "", "<#", "#>", false, true, true)
 }
 
 /// Haskell family: `--` comments and nesting `{- -}` blocks.
-fn haskell_style(name: str): LangSpec {
-    LangSpec.new(name, "--", "", "{{-", "-}}", true, true, false)
+fn haskell_style(name: str): LangSpec<str> {
+    LangSpec<str>.new(name, "--", "", "{{-", "-}}", true, true, false)
 }
 
 /// Lisp family: `;` comments and nesting `#| |#` blocks.
-fn lisp_style(name: str): LangSpec {
-    LangSpec.new(name, ";", "", "#|", "|#", true, true, false)
+fn lisp_style(name: str): LangSpec<str> {
+    LangSpec<str>.new(name, ";", "", "#|", "|#", true, true, false)
 }
 
 /// Ruby: `#` comments and `=begin`/`=end` blocks.
-fn ruby_style(): LangSpec {
-    LangSpec.new("Ruby", "#", "", "=begin", "=end", false, true, true)
+fn ruby_style(): LangSpec<str> {
+    LangSpec<str>.new("Ruby", "#", "", "=begin", "=end", false, true, true)
 }
 
 /// Python syntax under another name (Cython, Mojo, Vyper, Snakemake, ...): `#` comments, docstrings and `'''`.
-fn python_named(name: str): LangSpec {
+fn python_named(name: str): LangSpec<str> {
     let mut spec = python_style()
-    spec.name = String.from(name)
+    spec.name = name
     spec
 }
 
 /// GDScript: `#` comments and multi-line `"""` strings.
-fn gdscript_style(): LangSpec {
-    let mut spec = LangSpec.new("GDScript", "#", "", "", "", false, true, true)
-    spec.ml_quote = String.from("\"\"\"")
+fn gdscript_style(): LangSpec<str> {
+    let mut spec = LangSpec<str>.new("GDScript", "#", "", "", "", false, true, true)
+    spec.ml_quote = "\"\"\""
     spec
 }
 
 /// CoffeeScript: `#` comments, `###` block comments and multi-line `"""` strings.
-fn coffee_style(): LangSpec {
-    let mut spec = LangSpec.new("CoffeeScript", "#", "", "###", "###", false, true, true)
-    spec.ml_quote = String.from("\"\"\"")
+fn coffee_style(): LangSpec<str> {
+    let mut spec = LangSpec<str>.new("CoffeeScript", "#", "", "###", "###", false, true, true)
+    spec.ml_quote = "\"\"\""
     spec
 }
 
 /// Vim script: `"` comments; `'` strings only, since `"` starts a comment.
-fn vim_style(): LangSpec {
-    LangSpec.new("Vim script", "\"", "", "", "", false, false, true)
+fn vim_style(): LangSpec<str> {
+    LangSpec<str>.new("Vim script", "\"", "", "", "", false, false, true)
 }
 
 /// JSON-compatible files with no comments.
-fn json_style(name: str): LangSpec {
-    LangSpec.new(name, "", "", "", "", false, true, false)
+fn json_style(name: str): LangSpec<str> {
+    LangSpec<str>.new(name, "", "", "", "", false, true, false)
 }
-fn detect_by_filename(file_name: str): Option<LangSpec> {
+fn detect_by_filename(file_name: str): Option<LangSpec<str>> {
     // Environment files such as `.env.local` and `.env.production` share the `.env` syntax.
     if file_name.starts_with(".env.") {
-        return Option.Some(LangSpec.new("INI / Config", "#", ";", "", "", false, true, true))
+        return Option.Some(LangSpec<str>.new("INI / Config", "#", ";", "", "", false, true, true))
     }
     // `Dockerfile.dev`, `Dockerfile.prod`, ...
     if file_name.starts_with("Dockerfile.") {
@@ -202,27 +202,27 @@ fn detect_by_filename(file_name: str): Option<LangSpec> {
             | ".zshenv"
             | "PKGBUILD" => Option.Some(hash_style("Shell", true)),
         ".npmrc" | ".yarnrc" | ".gitconfig" => Option.Some(
-            LangSpec.new("INI / Config", "#", ";", "", "", false, true, true),
+            LangSpec<str>.new("INI / Config", "#", ";", "", "", false, true, true),
         ),
         "Makefile" | "makefile" | "GNUmakefile" => Option.Some(hash_style("Makefile", true)),
         "Dockerfile" => Option.Some(hash_style("Dockerfile", true)),
         "Containerfile" => Option.Some(hash_style("Containerfile", true)),
-        "CMakeLists.txt" => Option.Some(LangSpec.new("CMake", "#", "", "#[[", "]]", false, true, true)),
+        "CMakeLists.txt" => Option.Some(LangSpec<str>.new("CMake", "#", "", "#[[", "]]", false, true, true)),
         "Justfile" | "justfile" => Option.Some(hash_style("Justfile", true)),
         "Gemfile" | "Rakefile" | "Vagrantfile" => Option.Some(
-            LangSpec.new("Ruby", "#", "", "=begin", "=end", false, true, true),
+            LangSpec<str>.new("Ruby", "#", "", "=begin", "=end", false, true, true),
         ),
         "BUILD" | "BUILD.bazel" | "WORKSPACE" => Option.Some(hash_style("Starlark", true)),
         "Jenkinsfile" => Option.Some(c_style("Groovy", false, true)),
         "meson.build" | "meson_options.txt" => Option.Some(hash_style("Meson", true)),
         ".gitignore" | ".gitattributes" | ".editorconfig" | ".env" => Option.Some(
-            LangSpec.new("INI / Config", "#", ";", "", "", false, true, true),
+            LangSpec<str>.new("INI / Config", "#", ";", "", "", false, true, true),
         ),
         _ => Option.None,
     }
 }
 
-fn detect_by_extension(ext: str): Option<LangSpec> {
+fn detect_by_extension(ext: str): Option<LangSpec<str>> {
     let lower = ext.to_ascii_lowercase()
     match lower.as_str() {
         "ct" | "carrot" => Option.Some(c_style("Carrot", true, false)),
@@ -234,16 +234,18 @@ fn detect_by_extension(ext: str): Option<LangSpec> {
         "kt" | "kts" => Option.Some(triple_quote_style("Kotlin", true)),
         "swift" => Option.Some(triple_quote_style("Swift", true)),
         "go" => Option.Some(go_style()),
-        "zig" => Option.Some(LangSpec.new("Zig", "//", "", "", "", false, true, false)),
+        "zig" => Option.Some(LangSpec<str>.new("Zig", "//", "", "", "", false, true, false)),
         "js" | "mjs" | "cjs" | "jsx" => Option.Some(template_style("JavaScript", true)),
         "ts" | "mts" | "cts" | "tsx" => Option.Some(template_style("TypeScript", true)),
         "py" | "pyi" | "pyw" => Option.Some(python_style()),
-        "rb" | "rake" | "gemspec" => Option.Some(LangSpec.new("Ruby", "#", "", "=begin", "=end", false, true, true)),
-        "php" | "phtml" => Option.Some(LangSpec.new("PHP", "//", "#", "/*", "*/", false, true, true)),
+        "rb" | "rake" | "gemspec" => Option.Some(
+            LangSpec<str>.new("Ruby", "#", "", "=begin", "=end", false, true, true),
+        ),
+        "php" | "phtml" => Option.Some(LangSpec<str>.new("PHP", "//", "#", "/*", "*/", false, true, true)),
         "sh" | "bash" | "zsh" | "fish" | "ksh" => Option.Some(hash_style("Shell", true)),
         "ps1" | "psm1" | "psd1" => Option.Some(powershell_style()),
-        "pl" | "pm" => Option.Some(LangSpec.new("Perl", "#", "", "=pod", "=cut", false, true, true)),
-        "lua" => Option.Some(LangSpec.new("Lua", "--", "", "--[[", "]]", false, true, true)),
+        "pl" | "pm" => Option.Some(LangSpec<str>.new("Perl", "#", "", "=pod", "=cut", false, true, true)),
+        "lua" => Option.Some(LangSpec<str>.new("Lua", "--", "", "--[[", "]]", false, true, true)),
         "r" => Option.Some(hash_style("R", true)),
         "jl" => Option.Some(julia_style()),
         "awk" => Option.Some(hash_style("AWK", true)),
@@ -252,75 +254,83 @@ fn detect_by_extension(ext: str): Option<LangSpec> {
         "dart" => Option.Some(c_style("Dart", false, true)),
         "gleam" => Option.Some(c_style("Gleam", false, false)),
         "odin" => Option.Some(c_style("Odin", true, true)),
-        "hs" | "lhs" => Option.Some(LangSpec.new("Haskell", "--", "", "{{-", "-}}", true, true, false)),
-        "ml" | "mli" => Option.Some(LangSpec.new("OCaml", "", "", "(*", "*)", true, true, false)),
-        "fs" | "fsi" | "fsx" => Option.Some(LangSpec.new("F#", "//", "", "(*", "*)", true, true, false)),
+        "hs" | "lhs" => Option.Some(LangSpec<str>.new("Haskell", "--", "", "{{-", "-}}", true, true, false)),
+        "ml" | "mli" => Option.Some(LangSpec<str>.new("OCaml", "", "", "(*", "*)", true, true, false)),
+        "fs" | "fsi" | "fsx" => Option.Some(LangSpec<str>.new("F#", "//", "", "(*", "*)", true, true, false)),
         "ex" | "exs" => Option.Some(hash_style("Elixir", true)),
-        "erl" | "hrl" => Option.Some(LangSpec.new("Erlang", "%", "", "", "", false, true, true)),
-        "clj" | "cljs" | "cljc" | "edn" => Option.Some(LangSpec.new("Clojure", ";", "", "", "", false, true, false)),
-        "lisp" | "lsp" | "cl" | "el" | "scm" | "rkt" => Option.Some(
-            LangSpec.new("Lisp", ";", "", "#|", "|#", true, true, false),
+        "erl" | "hrl" => Option.Some(LangSpec<str>.new("Erlang", "%", "", "", "", false, true, true)),
+        "clj" | "cljs" | "cljc" | "edn" => Option.Some(
+            LangSpec<str>.new("Clojure", ";", "", "", "", false, true, false),
         ),
-        "sql" => Option.Some(LangSpec.new("SQL", "--", "#", "/*", "*/", false, true, true)),
+        "lisp" | "lsp" | "cl" | "el" | "scm" | "rkt" => Option.Some(
+            LangSpec<str>.new("Lisp", ";", "", "#|", "|#", true, true, false),
+        ),
+        "sql" => Option.Some(LangSpec<str>.new("SQL", "--", "#", "/*", "*/", false, true, true)),
         "html" | "htm" | "xhtml" => Option.Some(xml_style("HTML")),
         "xml" | "svg" | "xsl" | "xslt" | "plist" => Option.Some(xml_style("XML")),
-        "css" => Option.Some(LangSpec.new("CSS", "", "", "/*", "*/", false, true, true)),
+        "css" => Option.Some(LangSpec<str>.new("CSS", "", "", "/*", "*/", false, true, true)),
         "scss" | "sass" | "less" => Option.Some(c_style("SCSS", false, true)),
-        "vue" => Option.Some(LangSpec.new("Vue", "//", "", "<!--", "-->", false, true, true)),
-        "svelte" => Option.Some(LangSpec.new("Svelte", "//", "", "<!--", "-->", false, true, true)),
-        "astro" => Option.Some(LangSpec.new("Astro", "//", "", "<!--", "-->", false, true, true)),
-        "md" | "markdown" | "mdx" => Option.Some(LangSpec.new("Markdown", "", "", "<!--", "-->", false, false, false)),
-        "json" => Option.Some(LangSpec.new("JSON", "", "", "", "", false, true, false)),
+        "vue" => Option.Some(LangSpec<str>.new("Vue", "//", "", "<!--", "-->", false, true, true)),
+        "svelte" => Option.Some(LangSpec<str>.new("Svelte", "//", "", "<!--", "-->", false, true, true)),
+        "astro" => Option.Some(LangSpec<str>.new("Astro", "//", "", "<!--", "-->", false, true, true)),
+        "md" | "markdown" | "mdx" => Option.Some(
+            LangSpec<str>.new("Markdown", "", "", "<!--", "-->", false, false, false),
+        ),
+        "json" => Option.Some(LangSpec<str>.new("JSON", "", "", "", "", false, true, false)),
         "jsonc" | "json5" => Option.Some(c_style("JSON5", false, false)),
         "yml" | "yaml" => Option.Some(hash_style("YAML", true)),
         "toml" => Option.Some(hash_style("TOML", true)),
         "ini" | "cfg" | "conf" | "env" => Option.Some(
-            LangSpec.new("INI / Config", "#", ";", "", "", false, true, true),
+            LangSpec<str>.new("INI / Config", "#", ";", "", "", false, true, true),
         ),
         "mk" => Option.Some(hash_style("Makefile", true)),
-        "cmake" => Option.Some(LangSpec.new("CMake", "#", "", "#[[", "]]", false, true, true)),
+        "cmake" => Option.Some(LangSpec<str>.new("CMake", "#", "", "#[[", "]]", false, true, true)),
         "dockerfile" => Option.Some(hash_style("Dockerfile", true)),
         "just" => Option.Some(hash_style("Justfile", true)),
-        "nix" => Option.Some(LangSpec.new("Nix", "#", "", "/*", "*/", false, true, false)),
-        "tf" | "tfvars" | "hcl" => Option.Some(LangSpec.new("HCL", "#", "//", "/*", "*/", false, true, false)),
+        "nix" => Option.Some(LangSpec<str>.new("Nix", "#", "", "/*", "*/", false, true, false)),
+        "tf" | "tfvars" | "hcl" => Option.Some(LangSpec<str>.new("HCL", "#", "//", "/*", "*/", false, true, false)),
         "proto" => Option.Some(c_style("Protobuf", false, true)),
-        "thrift" => Option.Some(LangSpec.new("Thrift", "//", "#", "/*", "*/", false, true, true)),
-        "avsc" => Option.Some(LangSpec.new("Avro", "", "", "", "", false, true, false)),
+        "thrift" => Option.Some(LangSpec<str>.new("Thrift", "//", "#", "/*", "*/", false, true, true)),
+        "avsc" => Option.Some(LangSpec<str>.new("Avro", "", "", "", "", false, true, false)),
         "avdl" => Option.Some(c_style("Avro", false, false)),
         "graphql" | "gql" => Option.Some(hash_style("GraphQL", false)),
         "sol" => Option.Some(c_style("Solidity", false, true)),
-        "nim" | "nims" => Option.Some(LangSpec.new("Nim", "#", "", "#[", "]#", true, true, false)),
+        "nim" | "nims" => Option.Some(LangSpec<str>.new("Nim", "#", "", "#[", "]#", true, true, false)),
         "cr" => Option.Some(hash_style("Crystal", true)),
         "v" => Option.Some(c_style("V", true, true)),
         "d" => Option.Some(c_style("D", false, false)),
         "groovy" | "gradle" => Option.Some(c_style("Groovy", false, true)),
         "m" | "mm" => Option.Some(c_style("Objective-C", false, false)),
-        "s" | "asm" | "nasm" => Option.Some(LangSpec.new("Assembly", ";", "#", "/*", "*/", false, true, true)),
-        "f" | "f90" | "f95" | "f03" | "for" => Option.Some(LangSpec.new("Fortran", "!", "", "", "", false, true, true)),
-        "cob" | "cbl" => Option.Some(LangSpec.new("COBOL", "*", "", "", "", false, true, true)),
-        "tex" | "sty" | "cls" => Option.Some(LangSpec.new("LaTeX", "%", "", "", "", false, false, false)),
-        "bib" => Option.Some(LangSpec.new("BibTeX", "%", "", "", "", false, false, false)),
+        "s" | "asm" | "nasm" => Option.Some(LangSpec<str>.new("Assembly", ";", "#", "/*", "*/", false, true, true)),
+        "f" | "f90" | "f95" | "f03" | "for" => Option.Some(
+            LangSpec<str>.new("Fortran", "!", "", "", "", false, true, true),
+        ),
+        "cob" | "cbl" => Option.Some(LangSpec<str>.new("COBOL", "*", "", "", "", false, true, true)),
+        "tex" | "sty" | "cls" => Option.Some(LangSpec<str>.new("LaTeX", "%", "", "", "", false, false, false)),
+        "bib" => Option.Some(LangSpec<str>.new("BibTeX", "%", "", "", "", false, false, false)),
         "typ" => Option.Some(c_style("Typst", true, false)),
         "adoc" | "asciidoc" | "asciidoctor" => Option.Some(
-            LangSpec.new("AsciiDoc", "//", "", "////", "////", false, false, false),
+            LangSpec<str>.new("AsciiDoc", "//", "", "////", "////", false, false, false),
         ),
-        "rst" => Option.Some(LangSpec.new("reStructuredText", "..", "", "", "", false, false, false)),
-        "txt" => Option.Some(LangSpec.new("Plain Text", "", "", "", "", false, false, false)),
+        "rst" => Option.Some(LangSpec<str>.new("reStructuredText", "..", "", "", "", false, false, false)),
+        "txt" => Option.Some(LangSpec<str>.new("Plain Text", "", "", "", "", false, false, false)),
         "glsl" | "vert" | "frag" | "comp" | "hlsl" | "wgsl" => Option.Some(c_style("Shader", false, false)),
         "cu" | "cuh" => Option.Some(c_style("CUDA", false, false)),
         "bzl" | "bazel" => Option.Some(hash_style("Starlark", true)),
-        "bat" | "cmd" => Option.Some(LangSpec.new("Batch", "REM ", "::", "", "", false, true, false)),
-        "diff" | "patch" => Option.Some(LangSpec.new("Diff", "", "", "", "", false, false, false)),
-        "csv" | "tsv" => Option.Some(LangSpec.new("CSV", "", "", "", "", false, true, false)),
+        "bat" | "cmd" => Option.Some(LangSpec<str>.new("Batch", "REM ", "::", "", "", false, true, false)),
+        "diff" | "patch" => Option.Some(LangSpec<str>.new("Diff", "", "", "", "", false, false, false)),
+        "csv" | "tsv" => Option.Some(LangSpec<str>.new("CSV", "", "", "", "", false, true, false)),
 
         // Systems and general-purpose languages
-        "ada" | "adb" | "ads" => Option.Some(LangSpec.new("Ada", "--", "", "", "", false, true, false)),
-        "vhd" | "vhdl" => Option.Some(LangSpec.new("VHDL", "--", "", "", "", false, true, false)),
+        "ada" | "adb" | "ads" => Option.Some(LangSpec<str>.new("Ada", "--", "", "", "", false, true, false)),
+        "vhd" | "vhdl" => Option.Some(LangSpec<str>.new("VHDL", "--", "", "", "", false, true, false)),
         "sv" | "svh" => Option.Some(c_style("SystemVerilog", false, false)),
         "vh" => Option.Some(c_style("Verilog", false, false)),
-        "pas" | "dpr" | "dpk" | "lpr" => Option.Some(LangSpec.new("Pascal", "//", "", "{{", "}}", false, false, true)),
-        "st" => Option.Some(LangSpec.new("Smalltalk", "", "", "\"", "\"", false, false, true)),
-        "fth" | "4th" | "forth" => Option.Some(LangSpec.new("Forth", "\\", "", "(", ")", false, false, false)),
+        "pas" | "dpr" | "dpk" | "lpr" => Option.Some(
+            LangSpec<str>.new("Pascal", "//", "", "{{", "}}", false, false, true),
+        ),
+        "st" => Option.Some(LangSpec<str>.new("Smalltalk", "", "", "\"", "\"", false, false, true)),
+        "fth" | "4th" | "forth" => Option.Some(LangSpec<str>.new("Forth", "\\", "", "(", ")", false, false, false)),
         "tcl" | "tm" => Option.Some(hash_style("Tcl", false)),
         "vim" => Option.Some(vim_style()),
         "nu" => Option.Some(hash_style("Nushell", true)),
@@ -336,18 +346,18 @@ fn detect_by_extension(ext: str): Option<LangSpec> {
         "agda" => Option.Some(haskell_style("Agda")),
         "dhall" => Option.Some(haskell_style("Dhall")),
         "cabal" => Option.Some(haskell_style("Cabal")),
-        "lean" => Option.Some(LangSpec.new("Lean", "--", "", "/-", "-/", true, true, false)),
-        "sml" | "sig" | "fun" => Option.Some(LangSpec.new("Standard ML", "", "", "(*", "*)", true, true, false)),
-        "thy" => Option.Some(LangSpec.new("Isabelle", "--", "", "(*", "*)", true, true, false)),
+        "lean" => Option.Some(LangSpec<str>.new("Lean", "--", "", "/-", "-/", true, true, false)),
+        "sml" | "sig" | "fun" => Option.Some(LangSpec<str>.new("Standard ML", "", "", "(*", "*)", true, true, false)),
+        "thy" => Option.Some(LangSpec<str>.new("Isabelle", "--", "", "(*", "*)", true, true, false)),
         "res" | "resi" => Option.Some(c_style("ReScript", false, false)),
         "re" | "rei" => Option.Some(c_style("Reason", false, false)),
-        "wl" | "wls" => Option.Some(LangSpec.new("Wolfram", "", "", "(*", "*)", true, true, false)),
-        "applescript" => Option.Some(LangSpec.new("AppleScript", "--", "", "(*", "*)", true, true, false)),
-        "vb" | "bas" => Option.Some(LangSpec.new("Visual Basic", "'", "", "", "", false, true, false)),
-        "vbs" => Option.Some(LangSpec.new("VBScript", "'", "", "", "", false, true, false)),
+        "wl" | "wls" => Option.Some(LangSpec<str>.new("Wolfram", "", "", "(*", "*)", true, true, false)),
+        "applescript" => Option.Some(LangSpec<str>.new("AppleScript", "--", "", "(*", "*)", true, true, false)),
+        "vb" | "bas" => Option.Some(LangSpec<str>.new("Visual Basic", "'", "", "", "", false, true, false)),
+        "vbs" => Option.Some(LangSpec<str>.new("VBScript", "'", "", "", "", false, true, false)),
         "mo" => Option.Some(c_style("Modelica", false, false)),
-        "hy" => Option.Some(LangSpec.new("Hy", ";", "", "", "", false, true, false)),
-        "fnl" => Option.Some(LangSpec.new("Fennel", ";", "", "", "", false, true, false)),
+        "hy" => Option.Some(LangSpec<str>.new("Hy", ";", "", "", "", false, true, false)),
+        "fnl" => Option.Some(LangSpec<str>.new("Fennel", ";", "", "", "", false, true, false)),
         "janet" => Option.Some(hash_style("Janet", false)),
         "roc" => Option.Some(hash_style("Roc", false)),
         "move" => Option.Some(c_style("Move", false, false)),
@@ -363,28 +373,28 @@ fn detect_by_extension(ext: str): Option<LangSpec> {
         "pde" => Option.Some(c_style("Processing", false, false)),
         "ino" => Option.Some(c_style("Arduino", false, false)),
         "styl" => Option.Some(c_style("Stylus", false, true)),
-        "wat" | "wast" => Option.Some(LangSpec.new("WebAssembly", ";;", "", "(;", ";)", true, true, false)),
+        "wat" | "wast" => Option.Some(LangSpec<str>.new("WebAssembly", ";;", "", "(;", ";)", true, true, false)),
         "raku" | "rakumod" | "p6" | "pm6" => Option.Some(hash_style("Raku", true)),
         "pp" => Option.Some(hash_style("Puppet", true)),
-        "ninja" => Option.Some(LangSpec.new("Ninja", "#", "", "", "", false, false, false)),
+        "ninja" => Option.Some(LangSpec<str>.new("Ninja", "#", "", "", "", false, false, false)),
         "gp" | "plt" | "gnuplot" => Option.Some(hash_style("Gnuplot", true)),
         "sbt" => Option.Some(triple_quote_style("Scala", true)),
-        "ahk" => Option.Some(LangSpec.new("AutoHotkey", ";", "", "/*", "*/", false, true, false)),
-        "iss" => Option.Some(LangSpec.new("Inno Setup", ";", "", "", "", false, true, false)),
-        "nsi" | "nsh" => Option.Some(LangSpec.new("NSIS", ";", "#", "/*", "*/", false, true, false)),
-        "reg" => Option.Some(LangSpec.new("Registry", ";", "", "", "", false, true, false)),
+        "ahk" => Option.Some(LangSpec<str>.new("AutoHotkey", ";", "", "/*", "*/", false, true, false)),
+        "iss" => Option.Some(LangSpec<str>.new("Inno Setup", ";", "", "", "", false, true, false)),
+        "nsi" | "nsh" => Option.Some(LangSpec<str>.new("NSIS", ";", "#", "/*", "*/", false, true, false)),
+        "reg" => Option.Some(LangSpec<str>.new("Registry", ";", "", "", "", false, true, false)),
         "mak" => Option.Some(hash_style("Makefile", true)),
         "bats" => Option.Some(hash_style("Shell", true)),
-        "rockspec" => Option.Some(LangSpec.new("Lua", "--", "", "--[[", "]]", false, true, true)),
-        "tl" => Option.Some(LangSpec.new("Teal", "--", "", "--[[", "]]", false, true, true)),
-        "luau" => Option.Some(LangSpec.new("Luau", "--", "", "--[[", "]]", false, true, true)),
+        "rockspec" => Option.Some(LangSpec<str>.new("Lua", "--", "", "--[[", "]]", false, true, true)),
+        "tl" => Option.Some(LangSpec<str>.new("Teal", "--", "", "--[[", "]]", false, true, true)),
+        "luau" => Option.Some(LangSpec<str>.new("Luau", "--", "", "--[[", "]]", false, true, true)),
 
         // Data, schema, query and build formats
         "pls" | "pkb" | "pks" | "plsql" => Option.Some(
-            LangSpec.new("PL/SQL", "--", "", "/*", "*/", false, true, false),
+            LangSpec<str>.new("PL/SQL", "--", "", "/*", "*/", false, true, false),
         ),
-        "hql" | "psql" | "pgsql" => Option.Some(LangSpec.new("SQL", "--", "#", "/*", "*/", false, true, true)),
-        "cyp" | "cypher" => Option.Some(LangSpec.new("Cypher", "//", "", "/*", "*/", false, true, false)),
+        "hql" | "psql" | "pgsql" => Option.Some(LangSpec<str>.new("SQL", "--", "#", "/*", "*/", false, true, true)),
+        "cyp" | "cypher" => Option.Some(LangSpec<str>.new("Cypher", "//", "", "/*", "*/", false, true, false)),
         "sparql" | "rq" => Option.Some(hash_style("SPARQL", false)),
         "graphqls" => Option.Some(hash_style("GraphQL", false)),
         "feature" => Option.Some(hash_style("Gherkin", false)),
@@ -396,12 +406,12 @@ fn detect_by_extension(ext: str): Option<LangSpec> {
         "rego" => Option.Some(hash_style("Rego", false)),
         "cue" => Option.Some(c_style("CUE", false, false)),
         "pkl" => Option.Some(c_style("Pkl", false, false)),
-        "jsonnet" | "libsonnet" => Option.Some(LangSpec.new("Jsonnet", "//", "#", "/*", "*/", false, true, true)),
+        "jsonnet" | "libsonnet" => Option.Some(LangSpec<str>.new("Jsonnet", "//", "#", "/*", "*/", false, true, true)),
         "bicep" => Option.Some(c_style("Bicep", false, true)),
-        "kdl" => Option.Some(LangSpec.new("KDL", "//", "", "/*", "*/", true, true, false)),
-        "dot" | "gv" => Option.Some(LangSpec.new("Graphviz", "//", "#", "/*", "*/", false, true, false)),
-        "mmd" | "mermaid" => Option.Some(LangSpec.new("Mermaid", "%%", "", "", "", false, true, false)),
-        "properties" => Option.Some(LangSpec.new("Properties", "#", "!", "", "", false, false, false)),
+        "kdl" => Option.Some(LangSpec<str>.new("KDL", "//", "", "/*", "*/", true, true, false)),
+        "dot" | "gv" => Option.Some(LangSpec<str>.new("Graphviz", "//", "#", "/*", "*/", false, true, false)),
+        "mmd" | "mermaid" => Option.Some(LangSpec<str>.new("Mermaid", "%%", "", "", "", false, true, false)),
+        "properties" => Option.Some(LangSpec<str>.new("Properties", "#", "!", "", "", false, false, false)),
         "ipynb" | "jsonl" | "ndjson" => Option.Some(json_style("JSON")),
         "xsd"
             | "dtd"
@@ -423,24 +433,24 @@ fn detect_by_extension(ext: str): Option<LangSpec> {
             | "rng" => Option.Some(xml_style("XML")),
 
         // Documentation and markup
-        "latex" | "ltx" => Option.Some(LangSpec.new("LaTeX", "%", "", "", "", false, false, false)),
-        "org" => Option.Some(LangSpec.new("Org", "#", "", "", "", false, false, false)),
-        "puml" | "plantuml" => Option.Some(LangSpec.new("PlantUML", "'", "", "/'", "'/", false, true, false)),
+        "latex" | "ltx" => Option.Some(LangSpec<str>.new("LaTeX", "%", "", "", "", false, false, false)),
+        "org" => Option.Some(LangSpec<str>.new("Org", "#", "", "", "", false, false, false)),
+        "puml" | "plantuml" => Option.Some(LangSpec<str>.new("PlantUML", "'", "", "/'", "'/", false, true, false)),
 
         // Templates
-        "pug" | "jade" => Option.Some(LangSpec.new("Pug", "//", "", "", "", false, true, true)),
-        "haml" => Option.Some(LangSpec.new("Haml", "-#", "", "", "", false, true, true)),
+        "pug" | "jade" => Option.Some(LangSpec<str>.new("Pug", "//", "", "", "", false, true, true)),
+        "haml" => Option.Some(LangSpec<str>.new("Haml", "-#", "", "", "", false, true, true)),
         "hbs" | "handlebars" | "mustache" => Option.Some(
-            LangSpec.new("Handlebars", "", "", "{{{{!", "}}}}", false, true, true),
+            LangSpec<str>.new("Handlebars", "", "", "{{{{!", "}}}}", false, true, true),
         ),
-        "erb" => Option.Some(LangSpec.new("ERB", "", "", "<%#", "%>", false, true, true)),
-        "j2" | "jinja" | "jinja2" => Option.Some(LangSpec.new("Jinja", "", "", "{{#", "#}}", false, true, true)),
-        "twig" => Option.Some(LangSpec.new("Twig", "", "", "{{#", "#}}", false, true, true)),
+        "erb" => Option.Some(LangSpec<str>.new("ERB", "", "", "<%#", "%>", false, true, true)),
+        "j2" | "jinja" | "jinja2" => Option.Some(LangSpec<str>.new("Jinja", "", "", "{{#", "#}}", false, true, true)),
+        "twig" => Option.Some(LangSpec<str>.new("Twig", "", "", "{{#", "#}}", false, true, true)),
         _ => Option.None,
     }
 }
 
-fn detect_by_shebang(first_line: str): Option<LangSpec> {
+fn detect_by_shebang(first_line: str): Option<LangSpec<str>> {
     let trimmed = first_line.trim()
     if !trimmed.starts_with("#!") {
         return Option.None
@@ -455,20 +465,20 @@ fn detect_by_shebang(first_line: str): Option<LangSpec> {
         return Option.Some(c_style("JavaScript", false, true))
     }
     if trimmed.contains("ruby") {
-        return Option.Some(LangSpec.new("Ruby", "#", "", "=begin", "=end", false, true, true))
+        return Option.Some(LangSpec<str>.new("Ruby", "#", "", "=begin", "=end", false, true, true))
     }
     // Before the Perl check, since `perl6` contains `perl`.
     if trimmed.contains("raku") || trimmed.contains("perl6") {
         return Option.Some(hash_style("Raku", true))
     }
     if trimmed.contains("perl") {
-        return Option.Some(LangSpec.new("Perl", "#", "", "=pod", "=cut", false, true, true))
+        return Option.Some(LangSpec<str>.new("Perl", "#", "", "=pod", "=cut", false, true, true))
     }
     if trimmed.contains("lua") {
-        return Option.Some(LangSpec.new("Lua", "--", "", "--[[", "]]", false, true, true))
+        return Option.Some(LangSpec<str>.new("Lua", "--", "", "--[[", "]]", false, true, true))
     }
     if trimmed.contains("php") {
-        return Option.Some(LangSpec.new("PHP", "//", "#", "/*", "*/", false, true, true))
+        return Option.Some(LangSpec<str>.new("PHP", "//", "#", "/*", "*/", false, true, true))
     }
     if trimmed.contains("carrot") {
         return Option.Some(c_style("Carrot", true, false))
@@ -516,13 +526,13 @@ fn detect_by_shebang(first_line: str): Option<LangSpec> {
         return Option.Some(lisp_style("Lisp"))
     }
     if trimmed.contains("ocaml") {
-        return Option.Some(LangSpec.new("OCaml", "", "", "(*", "*)", true, true, false))
+        return Option.Some(LangSpec<str>.new("OCaml", "", "", "(*", "*)", true, true, false))
     }
     if trimmed.contains("haskell") || trimmed.contains("runghc") {
         return Option.Some(haskell_style("Haskell"))
     }
     if trimmed.contains("escript") {
-        return Option.Some(LangSpec.new("Erlang", "%", "", "", "", false, true, true))
+        return Option.Some(LangSpec<str>.new("Erlang", "%", "", "", "", false, true, true))
     }
     if trimmed.contains("crystal") {
         return Option.Some(hash_style("Crystal", true))
@@ -537,10 +547,10 @@ fn detect_by_shebang(first_line: str): Option<LangSpec> {
         return Option.Some(hash_style("Gnuplot", true))
     }
     if trimmed.contains("octave") {
-        return Option.Some(LangSpec.new("Octave", "%", "#", "%{{", "%}}", false, true, false))
+        return Option.Some(LangSpec<str>.new("Octave", "%", "#", "%{{", "%}}", false, true, false))
     }
     if trimmed.contains("fennel") {
-        return Option.Some(LangSpec.new("Fennel", ";", "", "", "", false, true, false))
+        return Option.Some(LangSpec<str>.new("Fennel", ";", "", "", "", false, true, false))
     }
     if trimmed.contains("janet") {
         return Option.Some(hash_style("Janet", false))
@@ -548,7 +558,7 @@ fn detect_by_shebang(first_line: str): Option<LangSpec> {
     Option.None
 }
 
-fn detect_language_from_path(path: Path): Option<LangSpec> {
+fn detect_language_from_path(path: Path): Option<LangSpec<str>> {
     match path.file_name() {
         Option.Some(name) => {
             match detect_by_filename(name.as_str()) {
@@ -572,7 +582,7 @@ fn detect_language_from_path(path: Path): Option<LangSpec> {
     Option.None
 }
 
-fn detect_language(path: Path, first_line: str): Option<LangSpec> {
+fn detect_language(path: Path, first_line: str): Option<LangSpec<str>> {
     match detect_language_from_path(path) {
         Option.Some(spec) => Option.Some(spec),
         Option.None => detect_by_shebang(first_line),
@@ -581,35 +591,35 @@ fn detect_language(path: Path, first_line: str): Option<LangSpec> {
 
 test "languages with multi-line strings and raw strings get their delimiters" {
     let go = detect_language(Path.unix("main.go"), "").unwrap()
-    assert_eq(go.ml_quote.as_str(), "`")?
+    assert_eq(go.ml_quote, "`")?
     let js = detect_language(Path.unix("app.ts"), "").unwrap()
-    assert_eq(js.ml_quote.as_str(), "`")?
+    assert_eq(js.ml_quote, "`")?
     let py = detect_language(Path.unix("tool.py"), "").unwrap()
-    assert_eq(py.ml_quote.as_str(), "'''")?
+    assert_eq(py.ml_quote, "'''")?
     let rs = detect_language(Path.unix("lib.rs"), "").unwrap()
     assert(rs.raw_strings)?
-    assert_eq(rs.ml_quote.as_str(), "\"")?
+    assert_eq(rs.ml_quote, "\"")?
     let c = detect_language(Path.unix("main.c"), "").unwrap()
-    assert_eq(c.ml_quote.as_str(), "")?
+    assert_eq(c.ml_quote, "")?
     assert(!c.raw_strings)?
 }
 
 test "detect language by extension filename and shebang" {
     let ct = detect_language(Path.unix("src/main.ct"), "").unwrap()
-    assert_eq(ct.name.as_str(), "Carrot")?
+    assert_eq(ct.name, "Carrot")?
     assert(ct.nested_comments)?
 
     let rs = detect_language(Path.unix("lib.rs"), "").unwrap()
-    assert_eq(rs.name.as_str(), "Rust")?
+    assert_eq(rs.name, "Rust")?
 
     let mk = detect_language(Path.unix("Makefile"), "").unwrap()
-    assert_eq(mk.name.as_str(), "Makefile")?
+    assert_eq(mk.name, "Makefile")?
 
     let py = detect_language(Path.unix("script"), "#!/usr/bin/env python3").unwrap()
-    assert_eq(py.name.as_str(), "Python")?
+    assert_eq(py.name, "Python")?
 
     let sh = detect_language(Path.unix("run"), "#!/bin/bash").unwrap()
-    assert_eq(sh.name.as_str(), "Shell")?
+    assert_eq(sh.name, "Shell")?
 
     assert(detect_language(Path.unix("unknown.xyz123"), "").is_none())?
 }
@@ -637,7 +647,7 @@ test "detect the languages and config files added for issue 16" {
     ]
     for (path, name) in cases.iter() {
         let spec = detect_language(Path.unix(path), "").unwrap()
-        assert_eq(spec.name.as_str(), name)?
+        assert_eq(spec.name, name)?
     }
 }
 
@@ -652,18 +662,18 @@ test "detect the shebangs added for issue 16" {
     ]
     for (line, name) in cases.iter() {
         let spec = detect_language(Path.unix("script"), line).unwrap()
-        assert_eq(spec.name.as_str(), name)?
+        assert_eq(spec.name, name)?
     }
 }
 
 test "julia and powershell share their block delimiters with the extension table" {
     let jl = detect_language(Path.unix("run.jl"), "").unwrap()
-    assert_eq(jl.block_start.as_str(), "#=")?
-    assert_eq(jl.block_end.as_str(), "=#")?
+    assert_eq(jl.block_start, "#=")?
+    assert_eq(jl.block_end, "=#")?
     assert(jl.nested_comments)?
     let ps = detect_language(Path.unix("run.ps1"), "").unwrap()
-    assert_eq(ps.block_start.as_str(), "<#")?
-    assert_eq(ps.block_end.as_str(), "#>")?
+    assert_eq(ps.block_start, "<#")?
+    assert_eq(ps.block_end, "#>")?
 }
 
 test "detect the wider language, config and template set" {
@@ -764,7 +774,7 @@ test "detect the wider language, config and template set" {
     ]
     for (path, name) in cases.iter() {
         let spec = detect_language(Path.unix(path), "").unwrap()
-        assert_eq(spec.name.as_str(), name)?
+        assert_eq(spec.name, name)?
     }
 }
 
@@ -791,24 +801,24 @@ test "detect the shebangs for the wider language set" {
     ]
     for (line, name) in cases.iter() {
         let spec = detect_language(Path.unix("script"), line).unwrap()
-        assert_eq(spec.name.as_str(), name)?
+        assert_eq(spec.name, name)?
     }
 }
 
 test "template and block delimiters are written with their literal braces" {
     // Literal `{` is written `{{` and literal `}` is written `}}` in Carrot strings.
     let hbs = detect_language(Path.unix("card.hbs"), "").unwrap()
-    assert_eq(hbs.block_start.as_str(), "{{{{!")?
-    assert_eq(hbs.block_end.as_str(), "}}}}")?
+    assert_eq(hbs.block_start, "{{{{!")?
+    assert_eq(hbs.block_end, "}}}}")?
     let jinja = detect_language(Path.unix("page.j2"), "").unwrap()
-    assert_eq(jinja.block_start.as_str(), "{{#")?
-    assert_eq(jinja.block_end.as_str(), "#}}")?
+    assert_eq(jinja.block_start, "{{#")?
+    assert_eq(jinja.block_end, "#}}")?
     let pas = detect_language(Path.unix("main.pas"), "").unwrap()
-    assert_eq(pas.block_start.as_str(), "{{")?
-    assert_eq(pas.block_end.as_str(), "}}")?
+    assert_eq(pas.block_start, "{{")?
+    assert_eq(pas.block_end, "}}")?
     let oct = detect_language(Path.unix("run"), "#!/usr/bin/env octave").unwrap()
-    assert_eq(oct.block_start.as_str(), "%{{")?
-    assert_eq(oct.block_end.as_str(), "%}}")?
+    assert_eq(oct.block_start, "%{{")?
+    assert_eq(oct.block_end, "%}}")?
 }
 
 bench "detect_language by extension, filename and shebang" {

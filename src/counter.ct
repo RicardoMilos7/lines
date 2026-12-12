@@ -160,7 +160,7 @@ fn starts_doc(content: [u8], i: usize, end: usize, marker: [u8]): bool {
 ///
 /// Block comments and multi-line strings carry over to the following lines. A line that is inside a multi-line
 /// string is code, even when it is empty, because the string's contents are part of the program.
-fn count_lines(content: [u8], spec: &LangSpec): FileStats {
+fn count_lines(content: [u8], spec: &LangSpec<str>): FileStats {
     let mut stats = FileStats.zero()
     let mut block_depth: usize = 0
     // Whether the open block comment is a doc comment, so its continuation lines count as docs too.
@@ -378,7 +378,7 @@ fn count_lines(content: [u8], spec: &LangSpec): FileStats {
 }
 
 test "count carrot code comments blanks and nested block comments" {
-    let spec = LangSpec.new("Carrot", "//", "", "/*", "*/", true, true, false)
+    let spec = LangSpec<str>.new("Carrot", "//", "", "/*", "*/", true, true, false)
     let src = "// header comment\n\nfn main() {{\n    let s = \"http://example.com\" // inline\n    /* outer\n       /* inner */\n       still comment\n    */\n    let x = 1\n}}\n"
     let s = count_lines(src.as_bytes(), &spec)
     assert_eq(s.lines, 10)?
@@ -408,7 +408,7 @@ test "count python triple-quoted strings after code as code" {
 }
 
 test "count html block comments and code" {
-    let spec = LangSpec.new("HTML", "", "", "<!--", "-->", false, true, true)
+    let spec = LangSpec<str>.new("HTML", "", "", "<!--", "-->", false, true, true)
     let src = "<!-- comment -->\n<div>hello</div>\n<!-- multi\nline --> <span>hi</span>\n"
     let s = count_lines(src.as_bytes(), &spec)
     assert_eq(s.lines, 4)?
@@ -418,18 +418,18 @@ test "count html block comments and code" {
 }
 
 test "count_lines splits lines like str::lines for crlf and missing trailing newline" {
-    let spec = LangSpec.new("Plain", "#", "", "", "", false, true, true)
+    let spec = LangSpec<str>.new("Plain", "#", "", "", "", false, true, true)
     let s = count_lines("a\r\n\r\n  \t\nb".as_bytes(), &spec)
     assert_eq(s.lines, 4)?
     assert_eq(s.code, 2)?
     assert_eq(s.blanks, 2)?
     assert_eq(s.comments, 0)?
-    let empty = count_lines("".as_bytes(), &LangSpec.new("Plain", "#", "", "", "", false, true, true))
+    let empty = count_lines("".as_bytes(), &LangSpec<str>.new("Plain", "#", "", "", "", false, true, true))
     assert_eq(empty.lines, 0)?
 }
 
 test "count_lines treats whitespace-only lines inside block comments as blank" {
-    let spec = LangSpec.new("C", "//", "", "/*", "*/", false, true, false)
+    let spec = LangSpec<str>.new("C", "//", "", "/*", "*/", false, true, false)
     let s = count_lines("/*\n   \n*/\nx\n".as_bytes(), &spec)
     assert_eq(s.lines, 4)?
     assert_eq(s.blanks, 1)?
@@ -438,14 +438,14 @@ test "count_lines treats whitespace-only lines inside block comments as blank" {
 }
 
 test "count_lines does not treat comment markers inside strings as comments" {
-    let spec = LangSpec.new("C", "//", "", "/*", "*/", false, true, false)
+    let spec = LangSpec<str>.new("C", "//", "", "/*", "*/", false, true, false)
     let s = count_lines("s = \"// not a comment\"\n".as_bytes(), &spec)
     assert_eq(s.code, 1)?
     assert_eq(s.comments, 0)?
 }
 
 test "count_lines continues a string across a line ending in a backslash" {
-    let spec = LangSpec.new("C", "//", "", "/*", "*/", false, true, false)
+    let spec = LangSpec<str>.new("C", "//", "", "/*", "*/", false, true, false)
     let s = count_lines("x = \"abc\\\n// still string\"\n// real\n".as_bytes(), &spec)
     assert_eq(s.lines, 3)?
     assert_eq(s.code, 2)?
@@ -453,28 +453,28 @@ test "count_lines continues a string across a line ending in a backslash" {
 }
 
 test "count_lines ends an unclosed string at the end of its line" {
-    let spec = LangSpec.new("C", "//", "", "/*", "*/", false, true, false)
+    let spec = LangSpec<str>.new("C", "//", "", "/*", "*/", false, true, false)
     let s = count_lines("x = \"abc\n// comment\n".as_bytes(), &spec)
     assert_eq(s.code, 1)?
     assert_eq(s.comments, 1)?
 }
 
 test "count_lines handles a backslash as the last byte of the file" {
-    let spec = LangSpec.new("C", "//", "", "/*", "*/", false, true, false)
+    let spec = LangSpec<str>.new("C", "//", "", "/*", "*/", false, true, false)
     let s = count_lines("x = \"a\\".as_bytes(), &spec)
     assert_eq(s.lines, 1)?
     assert_eq(s.code, 1)?
 }
 
 test "count_lines reads a C char literal holding a quote as a char, not a string" {
-    let spec = LangSpec.new("C", "//", "", "/*", "*/", false, true, false)
+    let spec = LangSpec<str>.new("C", "//", "", "/*", "*/", false, true, false)
     let s = count_lines("c = '\"'\n// comment\n".as_bytes(), &spec)
     assert_eq(s.code, 1)?
     assert_eq(s.comments, 1)?
 }
 
 test "count_lines handles several block comments on one line and comments opened or closed mid-line" {
-    let spec = LangSpec.new("C", "//", "", "/*", "*/", false, true, false)
+    let spec = LangSpec<str>.new("C", "//", "", "/*", "*/", false, true, false)
     let s = count_lines("/* a */ /* b */\ncode /* start\nend */ code\n".as_bytes(), &spec)
     assert_eq(s.lines, 3)?
     assert_eq(s.comments, 1)?
@@ -482,7 +482,7 @@ test "count_lines handles several block comments on one line and comments opened
 }
 
 test "count_lines does not treat Rust lifetimes as string quotes" {
-    let spec = LangSpec.new("Rust", "//", "", "/*", "*/", true, true, false)
+    let spec = LangSpec<str>.new("Rust", "//", "", "/*", "*/", true, true, false)
     let s = count_lines("fn f<'a>(x: &'a str) -> &'a str {{\n// c\n}}\n".as_bytes(), &spec)
     assert_eq(s.lines, 3)?
     assert_eq(s.code, 2)?
@@ -543,13 +543,13 @@ test "count_lines does not count /**/ or //// as doc comments" {
 
 test "count_lines reads a block opener that starts like a line comment as a block" {
     // Julia `#=` and Lua `--[[` open blocks even though `#` and `--` are line-comment prefixes.
-    let julia = LangSpec.new("Julia", "#", "", "#=", "=#", true, true, false)
+    let julia = LangSpec<str>.new("Julia", "#", "", "#=", "=#", true, true, false)
     let s = count_lines("#= a\n# b\n=#\nx\n".as_bytes(), &julia)
     assert_eq(s.lines, 4)?
     assert_eq(s.comments, 3)?
     assert_eq(s.code, 1)?
 
-    let lua = LangSpec.new("Lua", "--", "", "--[[", "]]", false, true, true)
+    let lua = LangSpec<str>.new("Lua", "--", "", "--[[", "]]", false, true, true)
     let l = count_lines("--[[\n-- inside\n]]\nx = 1 -- trailing\n".as_bytes(), &lua)
     assert_eq(l.lines, 4)?
     assert_eq(l.comments, 3)?
@@ -557,7 +557,7 @@ test "count_lines reads a block opener that starts like a line comment as a bloc
 }
 
 test "count_lines reads AsciiDoc //// blocks as comments" {
-    let spec = LangSpec.new("AsciiDoc", "//", "", "////", "////", false, false, false)
+    let spec = LangSpec<str>.new("AsciiDoc", "//", "", "////", "////", false, false, false)
     let s = count_lines("////\nhidden\n////\n// line\ntext\n".as_bytes(), &spec)
     assert_eq(s.lines, 5)?
     assert_eq(s.comments, 4)?
@@ -565,7 +565,7 @@ test "count_lines reads AsciiDoc //// blocks as comments" {
 }
 
 test "count_lines reads Thrift # and // comments and nested Typst block comments" {
-    let thrift = LangSpec.new("Thrift", "//", "#", "/*", "*/", false, true, true)
+    let thrift = LangSpec<str>.new("Thrift", "//", "#", "/*", "*/", false, true, true)
     let t = count_lines("# hash\n// slash\nstruct X {{}}\n".as_bytes(), &thrift)
     assert_eq(t.comments, 2)?
     assert_eq(t.code, 1)?
@@ -577,23 +577,23 @@ test "count_lines reads Thrift # and // comments and nested Typst block comments
 }
 
 test "count_lines reads the comment forms of PlantUML, Pascal, Smalltalk and Forth" {
-    let plantuml = LangSpec.new("PlantUML", "'", "", "/'", "'/", false, true, false)
+    let plantuml = LangSpec<str>.new("PlantUML", "'", "", "/'", "'/", false, true, false)
     let p = count_lines("' hi\n/' a\n b '/\nx\n".as_bytes(), &plantuml)
     assert_eq(p.comments, 3)?
     assert_eq(p.code, 1)?
 
     // Pascal `{ }` comments: literal braces are written doubled.
-    let pascal = LangSpec.new("Pascal", "//", "", "{{", "}}", false, false, true)
+    let pascal = LangSpec<str>.new("Pascal", "//", "", "{{", "}}", false, false, true)
     let q = count_lines("{{ a\n b }}\nx := 1 {{ c }}\n".as_bytes(), &pascal)
     assert_eq(q.comments, 2)?
     assert_eq(q.code, 1)?
 
-    let smalltalk = LangSpec.new("Smalltalk", "", "", "\"", "\"", false, false, true)
+    let smalltalk = LangSpec<str>.new("Smalltalk", "", "", "\"", "\"", false, false, true)
     let st = count_lines("\"quoted comment\"\nx := 'a'\n".as_bytes(), &smalltalk)
     assert_eq(st.comments, 1)?
     assert_eq(st.code, 1)?
 
-    let forth = LangSpec.new("Forth", "\\", "", "(", ")", false, false, false)
+    let forth = LangSpec<str>.new("Forth", "\\", "", "(", ")", false, false, false)
     let f = count_lines("\\ comment\n1 2 + .\n".as_bytes(), &forth)
     assert_eq(f.comments, 1)?
     assert_eq(f.code, 1)?
