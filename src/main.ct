@@ -1,16 +1,18 @@
+use std.io
+use std.process
+
 use args.{Args, split_args}
 use args.derives.{Arg, Command, Positional}
+
 use counter.{count_lines}
 use ignore.{IgnoreRule, add_ignore_file, clone_rules, is_ignored, parse_ignore_file, repo_ignore_rules}
 use lang.{LangSpec, detect_by_shebang, detect_language_from_path}
 use report.{FileRow, Format, SortKey, View, build_report, parse_format, parse_sort_key, render, text_of}
-use std.io
-use std.process
 
 /// How many leading bytes are read to decide whether an extensionless file is a script.
 priv const SHEBANG_PROBE_BYTES: usize = 256
 
-/// The version printed by `--version`. Keep it equal to `version` in `burdin.toml`: Burdin has no way to embed the
+/// The version printed by `--version`. Keep it equal to `version` in `carrot.toml`: Carrot has no way to embed the
 /// manifest at compile time, and tests run outside the package directory, so nothing checks it automatically.
 const VERSION: str = "0.1.0"
 
@@ -62,60 +64,54 @@ struct Options {
     filter: Filter,
 }
 
-#[Command(name: "lines", about: "Count lines of code across languages (including Burdin)")]
-struct Cli: Deserialize, Args {
-    #[Arg(short: 'f', long: "files", help: "Show per-file line counts, grouped under each language")]
-    show_files: bool
-    #[Arg(short: 'a', long: "all", help: "Include ignored files and directories (.gitignore rules, target, .git, node_modules, ...)")]
-    include_ignored: bool
-    #[Arg(long: "docs", help: "Show doc comments (///, //!, /** */, docstrings) as a separate column")]
-    show_docs: bool
-    #[Arg(long: "hidden", hidden: true)]
-    hidden: bool
+#[Command(name: "lines", about: "Count lines of code across languages (including Carrot)")]
+struct Cli : Deserialize, Args {
+    #[Arg(short: 'f', long: "files", help: "Show per-file line counts, grouped under each language")] show_files: bool,
+    #[Arg(
+        short: 'a',
+        long: "all",
+        help: "Include ignored files and directories (.gitignore rules, target, .git, node_modules, ...)",
+    )]
+    include_ignored: bool,
+    #[Arg(long: "docs", help: "Show doc comments (///, //!, /** */, docstrings) as a separate column")] show_docs: bool,
+    #[Arg(long: "hidden", hidden: true)] hidden: bool,
     #[Arg(long: "format", help: "Output format: table, json, csv, markdown or compact (default table)")]
-    format: Option<String>
-    #[Arg(long: "json", help: "Shorthand for --format json")]
-    json: bool
-    #[Arg(long: "csv", help: "Shorthand for --format csv")]
-    csv: bool
-    #[Arg(long: "md", help: "Shorthand for --format markdown")]
-    md: bool
+    format: Option<String>,
+    #[Arg(long: "json", help: "Shorthand for --format json")] json: bool,
+    #[Arg(long: "csv", help: "Shorthand for --format csv")] csv: bool,
+    #[Arg(long: "md", help: "Shorthand for --format markdown")] md: bool,
     #[Arg(short: 's', long: "sort", help: "Sort by code, lines, comments, blanks, files or name (default code)")]
-    sort: Option<String>
-    #[Arg(short: 'r', long: "reverse", help: "Reverse the sort order")]
-    reverse: bool
+    sort: Option<String>,
+    #[Arg(short: 'r', long: "reverse", help: "Reverse the sort order")] reverse: bool,
     #[Arg(long: "top", help: "Show only the top N languages (and, with -f, the top N files per language)")]
-    top: Option<String>
-    #[Arg(long: "no-total", help: "Hide the total row")]
-    no_total: bool
-    #[Arg(short: 'q', long: "quiet", help: "Print only the rows: no header, rules or total")]
-    quiet: bool
-    #[Arg(long: "percent", help: "Show each language's share of the total code lines")]
-    percent: bool
-    #[Arg(long: "bytes", help: "Show the total size of each language's files")]
-    bytes: bool
-    #[Arg(long: "size", hidden: true)]
-    size: bool
-    #[Arg(long: "no-color", help: "Do not color the table (color is off when stdout is not a terminal or NO_COLOR is set)")]
-    no_color: bool
-    #[Arg(short: 'l', long: "lang", help: "Count only these languages, comma-separated or repeated (e.g. rust,burdin)")]
-    lang: List<String>
-    #[Arg(short: 'e', long: "exclude", help: "Skip files and directories matching a gitignore-style pattern (repeatable)")]
-    exclude: List<String>
+    top: Option<String>,
+    #[Arg(long: "no-total", help: "Hide the total row")] no_total: bool,
+    #[Arg(short: 'q', long: "quiet", help: "Print only the rows: no header, rules or total")] quiet: bool,
+    #[Arg(long: "percent", help: "Show each language's share of the total code lines")] percent: bool,
+    #[Arg(long: "bytes", help: "Show the total size of each language's files")] bytes: bool,
+    #[Arg(long: "size", hidden: true)] size: bool,
+    #[Arg(
+        long: "no-color",
+        help: "Do not color the table (color is off when stdout is not a terminal or NO_COLOR is set)",
+    )]
+    no_color: bool,
+    #[Arg(short: 'l', long: "lang", help: "Count only these languages, comma-separated or repeated (e.g. rust,carrot)")]
+    lang: List<String>,
+    #[Arg(
+        short: 'e',
+        long: "exclude",
+        help: "Skip files and directories matching a gitignore-style pattern (repeatable)",
+    )]
+    exclude: List<String>,
     #[Arg(long: "include-ext", help: "Count only files with these extensions, comma-separated or repeated")]
-    include_ext: List<String>
+    include_ext: List<String>,
     #[Arg(long: "exclude-ext", help: "Skip files with these extensions, comma-separated or repeated")]
-    exclude_ext: List<String>
-    #[Arg(long: "max-depth", help: "List at most N directory levels below each target")]
-    max_depth: Option<String>
-    #[Arg(short: 'L', long: "follow", help: "Follow symbolic links (cycles are detected)")]
-    follow: bool
-    #[Arg(long: "stdin", help: "Also read paths to count from stdin, one per line")]
-    read_stdin: bool
-    #[Arg(short: 'V', long: "version", help: "Print the version and exit")]
-    version: bool
-    #[Positional]
-    targets: List<String>
+    exclude_ext: List<String>,
+    #[Arg(long: "max-depth", help: "List at most N directory levels below each target")] max_depth: Option<String>,
+    #[Arg(short: 'L', long: "follow", help: "Follow symbolic links (cycles are detected)")] follow: bool,
+    #[Arg(long: "stdin", help: "Also read paths to count from stdin, one per line")] read_stdin: bool,
+    #[Arg(short: 'V', long: "version", help: "Print the version and exit")] version: bool,
+    #[Positional] targets: List<String>,
 }
 
 fn is_ignored_name(name: str): bool {
@@ -435,7 +431,7 @@ fn count_file(path_str: String, filter: &Filter): Option<FileRow> {
         Option.None => match detect_from_shebang_file(path_str.as_str()) {
             Option.Some(s) => s,
             Option.None => return Option.None,
-        },
+        }
     }
 
     if !filter.langs.is_empty() && !contains_str(&filter.langs, spec.name.as_str().to_ascii_lowercase().as_str()) {
@@ -530,8 +526,10 @@ fn choose_format(cli: &Cli): Result<Format, String> {
                 chosen = f
                 count += 1
             }
-            Option.None => return Result.Err(format("unknown format '{}' (use table, json, csv, markdown or compact)", name)),
-        },
+            Option.None => return Result.Err(
+                format("unknown format '{}' (use table, json, csv, markdown or compact)", name),
+            ),
+        }
         Option.None => {}
     }
     if cli.json {
@@ -572,8 +570,10 @@ fn build_options(cli: &Cli): Result<Options, String> {
     let key = match cli.sort.clone() {
         Option.Some(s) => match parse_sort_key(s.as_str()) {
             Option.Some(k) => k,
-            Option.None => return Result.Err(format("unknown sort key '{}' (use code, lines, comments, blanks, files or name)", s)),
-        },
+            Option.None => return Result.Err(
+                format("unknown sort key '{}' (use code, lines, comments, blanks, files or name)", s),
+            ),
+        }
         Option.None => SortKey.Code,
     }
 
@@ -674,7 +674,7 @@ fn main() {
         }
     }
 
-    // Targets can overlap (`src src/main.bd`), so each file is counted once.
+    // Targets can overlap (`src src/main.ct`), so each file is counted once.
     if targets.len() > 1 {
         let mut seen: Set<String> = Set.new()
         let mut unique: List<String> = List.new()
@@ -743,7 +743,7 @@ test "cli reports help as info" {
 }
 
 test "cli takes several targets and repeatable list options" {
-    let cli = Cli.try_parse(&split_args("src tests -l rust,burdin -l go -e a -e b --sort lines -r"))?
+    let cli = Cli.try_parse(&split_args("src tests -l rust,carrot -l go -e a -e b --sort lines -r"))?
     assert_eq(cli.targets.len(), 2)?
     assert_eq(cli.lang.len(), 2)?
     assert_eq(cli.exclude.len(), 2)?
@@ -752,7 +752,11 @@ test "cli takes several targets and repeatable list options" {
 }
 
 test "cli reads the output format, shorthands and filters" {
-    let cli = Cli.try_parse(&split_args("--format markdown --include-ext rs,.py --exclude-ext md --max-depth 2 -L --stdin -q --no-total --top 3"))?
+    let cli = Cli.try_parse(
+        &split_args(
+            "--format markdown --include-ext rs,.py --exclude-ext md --max-depth 2 -L --stdin -q --no-total --top 3",
+        ),
+    )?
     assert_eq(cli.format.clone().unwrap().as_str(), "markdown")?
     assert_eq(cli.include_ext.len(), 1)?
     assert_eq(cli.exclude_ext.len(), 1)?
@@ -785,7 +789,7 @@ test "parse_number accepts positive whole numbers only" {
 
 test "split_list lowercases, trims and strips dots for extensions" {
     let mut raw: List<String> = List.new()
-    raw.push(String.from(" Rust, burdin ,, .PY "))
+    raw.push(String.from(" Rust, carrot ,, .PY "))
     let langs = split_list(&raw, false)
     assert_eq(langs.len(), 3)?
     assert_eq(langs[0].as_str(), "rust")?
@@ -891,4 +895,3 @@ test "collect_files accepts a single file target" {
     assert_eq(files.len(), 1)?
     fs.remove_dir_all(base.as_str())
 }
-
