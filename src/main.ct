@@ -1,5 +1,7 @@
+use std.atomic
 use std.io
 use std.process
+use std.sync.Mutex
 use std.thread
 
 use args.{Args, split_args}
@@ -137,25 +139,15 @@ fn is_ignored_name(name: str): bool {
 /// Whether the file has no NUL byte. Binary files almost always contain one, and the line counter does not need
 /// valid UTF-8 (its delimiters are ASCII), so this one pass is the whole binary check.
 fn has_nul(bytes: [u8]): bool {
-    let len = bytes.len()
-    let mut i: usize = 0
-    while i < len {
-        if bytes[i] == 0 {
-            return true
-        }
-        i += 1
-    }
-    false
+    bytes.contains_byte(0)
 }
 
 /// Index of the first `\n`, or the length when there is none.
 fn first_line_end(bytes: [u8]): usize {
-    let len = bytes.len()
-    let mut i: usize = 0
-    while i < len && bytes[i] != 10 {
-        i += 1
+    match bytes.find_byte(10) {
+        Option.Some(k) => k,
+        Option.None => bytes.len(),
     }
-    i
 }
 
 /// The first line as text. Only this line is UTF-8 validated, which is all shebang detection needs. Returns `None`
@@ -636,11 +628,13 @@ fn build_options(cli: &Cli): Result<Options, String> {
     })
 }
 
-/// Counts files on OS threads, one contiguous chunk each. File reads inside a task go through the reactor's
+/// Counts files on a persistent OS-thread pool. File reads inside a task go through the reactor's
 /// `offload` helper pool (~100 µs round trip per syscall, 4 helpers), while on a plain thread they run inline —
 /// so for IO-heavy counting, threads beat `par_into_iter` the same way scoped threads do in the Rust port.
+/// Workers claim batches of 32 files via an atomic ticket (dynamic: a worker stuck on huge files cannot strand
+/// the rest, unlike static ranges; batches keep ticket contention negligible, unlike per-item claiming).
+/// Batch results merge back in path order.
 fn count_files_threaded(files: List<String>, filter: &Filter): List<FileRow> {
-    let workers: usize = 16
     if files.len() < 64 {
         let mut rows: List<FileRow> = List.new()
         for p in files.into_iter() {
@@ -651,40 +645,44 @@ fn count_files_threaded(files: List<String>, filter: &Filter): List<FileRow> {
         }
         return rows
     }
-    let chunk_size: usize = (files.len() + workers - 1) / workers
-    let mut handles: List<Thread<List<FileRow>>> = List.new()
-    let mut start: usize = 0
-    while start < files.len() {
-        let mut end = start + chunk_size
-        if end > files.len() {
-            end = files.len()
-        }
-        let mut chunk: List<String> = List.new()
-        let mut i = start
-        while i < end {
-            chunk.push(files[i].clone())
-            i += 1
-        }
-        let owned_filter = Filter {
-            langs: filter.langs.clone(),
-            include_ext: filter.include_ext.clone(),
-            exclude_ext: filter.exclude_ext.clone(),
-        }
-        handles.push(thread.spawn(|| {
-                let mut rows: List<FileRow> = List.new()
-                for p in chunk.into_iter() {
-                    match count_file(p, &owned_filter) {
-                        Option.Some(r) => rows.push(r),
-                        Option.None => {}
+    let n: usize = files.len()
+    let pool = thread.pool(thread.available_parallelism())
+    let ticket = atomic.AtomicUsize.new(0)
+    let batch: usize = 32
+    let slots = Mutex.new(List<(usize, List<FileRow>)>.new())
+    pool.scope(|s| {
+        let mut w: usize = 0
+        while w < pool.workers() {
+            s.spawn(|| {
+                loop {
+                    let lo: usize = ticket.fetch_add(batch)
+                    if lo >= n {
+                        break
                     }
+                    let mut hi: usize = lo + batch
+                    if hi > n {
+                        hi = n
+                    }
+                    let mut rows: List<FileRow> = List.new()
+                    let mut i: usize = lo
+                    while i < hi {
+                        match count_file(files[i].clone(), filter) {
+                            Option.Some(r) => rows.push(r),
+                            Option.None => {}
+                        }
+                        i += 1
+                    }
+                    slots.lock(|parts| { parts.push((lo, rows)) })
                 }
-                rows
-            }))
-        start = end
-    }
+            })
+            w += 1
+        }
+    })
+    let mut parts = slots.into_inner()
+    parts.sort_by(|a, b| a.0.cmp(&b.0))
     let mut out: List<FileRow> = List.new()
-    for h in handles.into_iter() {
-        for r in h.join().into_iter() {
+    for (_, rows) in parts.into_iter() {
+        for r in rows.into_iter() {
             out.push(r)
         }
     }
