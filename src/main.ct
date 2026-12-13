@@ -916,7 +916,7 @@ fn walk_config(max_depth: usize, excludes: List<IgnoreRule>): WalkConfig {
 /// A fresh fixture under the temp directory with the layout `a.rs`, `sub/b.py` and `sub/deep/c.rs`.
 fn make_fixture(name: str): String {
     let base = format("{}/lines-test-{}", env.get("TEMP") orelse String.from("/tmp"), name)
-    fs.remove_dir_all(base.as_str())
+    let _ = fs.remove_dir_all(base.as_str())
     fs.create_dir_all(format("{}/sub/deep", base).as_str()).unwrap()
     fs.write(format("{}/a.rs", base).as_str(), "fn a() {{}}\n".as_bytes()).unwrap()
     fs.write(format("{}/sub/b.py", base).as_str(), "x = 1\n".as_bytes()).unwrap()
@@ -929,7 +929,7 @@ test "collect_files honors --max-depth counting the target's files as level 1" {
     assert_eq(collect_files(base.as_str(), &walk_config(1, List.new())).len(), 1)?
     assert_eq(collect_files(base.as_str(), &walk_config(2, List.new())).len(), 2)?
     assert_eq(collect_files(base.as_str(), &walk_config(0, List.new())).len(), 3)?
-    fs.remove_dir_all(base.as_str())
+    let _ = fs.remove_dir_all(base.as_str())
 }
 
 test "collect_files applies --exclude patterns below the target" {
@@ -943,12 +943,12 @@ test "collect_files applies --exclude patterns below the target" {
     for f in files.iter() {
         assert(!f.as_str().ends_with(".py"))?
     }
-    fs.remove_dir_all(base.as_str())
+    let _ = fs.remove_dir_all(base.as_str())
 }
 
 test "collect_files accepts a single file target" {
     let base = make_fixture("single")
     let files = collect_files(format("{}/a.rs", base).as_str(), &walk_config(0, List.new()))
     assert_eq(files.len(), 1)?
-    fs.remove_dir_all(base.as_str())
+    let _ = fs.remove_dir_all(base.as_str())
 }
