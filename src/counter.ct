@@ -177,12 +177,34 @@ fn count_lines(content: [u8], spec: &LangSpec<str>): FileStats {
     let doc2 = spec.doc_line2.as_bytes()
     let doc_block = spec.doc_block.as_bytes()
 
+    // First bytes that can start a delimiter or string in code context. The scan loop fast-forwards over
+    // ordinary code bytes to the next candidate with memchr-backed find_byte instead of stepping byte by byte.
+    let mut cand: List<u8> = List.new()
+    cand.push(34)
+    cand.push(39)
+    if !lc1.is_empty() {
+        cand.push(lc1[0])
+    }
+    if !lc2.is_empty() {
+        cand.push(lc2[0])
+    }
+    if !b_start.is_empty() {
+        cand.push(b_start[0])
+    }
+    if !ml.is_empty() {
+        cand.push(ml[0])
+    }
+    if spec.raw_strings {
+        cand.push(114)
+    }
+
     let len = content.len()
     let mut start: usize = 0
     while start < len {
-        let mut end = start
-        while end < len && content[end] != 10 {
-            end += 1
+        // memchr-backed line-end search instead of a per-byte scan (std.slice find_byte).
+        let end = match content[start..len].find_byte(10) {
+            Option.Some(k) => start + k,
+            Option.None => len,
         }
         stats.lines += 1
 
@@ -284,6 +306,33 @@ fn count_lines(content: [u8], spec: &LangSpec<str>): FileStats {
             if is_blank_byte(b) {
                 i += 1
                 continue
+            }
+
+            // Fast-forward over ordinary code to the next candidate byte (long remainders only: below the
+            // threshold the scalar path below is cheaper than several memchr calls). Skipped bytes are code.
+            if end - i > 16 {
+                let mut best: usize = end
+                let mut ci: usize = 0
+                while ci < cand.len() {
+                    match content[i..end].find_byte(cand[ci]) {
+                        Option.Some(k) => {
+                            if k == 0 {
+                                best = i
+                                break
+                            }
+                            if i + k < best {
+                                best = i + k
+                            }
+                        }
+                        Option.None => {}
+                    }
+                    ci += 1
+                }
+                if best > i + 1 {
+                    has_code = true
+                    i = best
+                    continue
+                }
             }
 
             // Block openers come before line comments: a block opener can start with a line-comment prefix
